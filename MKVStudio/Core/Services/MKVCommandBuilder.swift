@@ -1,5 +1,10 @@
 import Foundation
 
+struct AppendDiagnostics {
+    var blockingIssue: String?
+    var languageWarnings: [String] = []
+}
+
 enum MKVCommandBuilder {
     static func validate(_ project: StudioProject) throws {
         guard !project.files.isEmpty, project.files.contains(where: { $0.tracks.contains(where: \.included) }) else {
@@ -92,15 +97,71 @@ enum MKVCommandBuilder {
         return project.split.enabled ? file.deletingPathExtension().appendingPathExtension("parts") : file
     }
     static func validateAppend(_ project: StudioProject) throws {
-        guard project.files.count >= 2 else { throw StudioError.message("Для склейки добавьте минимум два файла.") }
-        let base = project.files[0].tracks.filter(\.included)
-        for file in project.files.dropFirst() {
-            let tracks = file.tracks.filter(\.included)
-            guard tracks.count == base.count, zip(tracks, base).allSatisfy({ $0.kind == $1.kind && $0.codecID == $1.codecID && $0.details == $1.details }) else {
-                throw StudioError.message("«\(file.fileName)»: для склейки выберите одинаковые типы и число дорожек в одинаковом порядке, с совпадающими кодеками, разрешением и параметрами звука. Окончательную совместимость проверит mkvmerge.")
-            }
-        }
+        if let message = appendDiagnostics(project).blockingIssue { throw StudioError.message(message) }
     }
+
+    /// Mirrors --append-to: each selected track continues the same selected position in the previous file.
+    static func appendDiagnostics(_ project: StudioProject) -> AppendDiagnostics {
+        guard project.files.count >= 2 else {
+            return AppendDiagnostics(blockingIssue: "Для склейки добавьте минимум два файла.")
+        }
+        var result = AppendDiagnostics()
+        var previous = project.files[0].tracks.filter(\.included)
+        for i in 1..<project.files.count {
+            let current = project.files[i].tracks.filter(\.included)
+            func pair(_ position: Int, _ left: TrackRow?, _ right: TrackRow?) -> String {
+                let first = "Файл \(i) «\(project.files[i - 1].fileName)» — " + appendTrackDescription(left)
+                let second = "Файл \(i + 1) «\(project.files[i].fileName)» — " + appendTrackDescription(right)
+                return "Позиция \(position + 1) среди выбранных дорожек.\n\(first)\n\(second)"
+            }
+            for (position, tracks) in zip(previous, current).enumerated() {
+                let (left, right) = tracks
+                let reason: String?
+                if left.kind != right.kind {
+                    reason = "Разный тип дорожек."
+                } else if (left.codecID.isEmpty || right.codecID.isEmpty)
+                            ? left.codec != right.codec : left.codecID != right.codecID {
+                    // Some input containers report a codec name without a Matroska codec ID.
+                    reason = "Разные кодеки."
+                } else if left.details != right.details {
+                    reason = "Разные технические параметры дорожек."
+                } else {
+                    reason = nil
+                }
+                if let reason {
+                    if result.blockingIssue == nil { result.blockingIssue = reason + "\n" + pair(position, left, right) }
+                } else if let lhs = appendLanguage(left.language), let rhs = appendLanguage(right.language), lhs != rhs {
+                    result.languageWarnings.append("Разные языки в выбранной паре.\n" + pair(position, left, right))
+                }
+            }
+            if result.blockingIssue == nil, previous.count != current.count {
+                let position = min(previous.count, current.count)
+                result.blockingIssue = "Разное число выбранных дорожек (\(previous.count) и \(current.count)).\n"
+                    + pair(position, position < previous.count ? previous[position] : nil, position < current.count ? current[position] : nil)
+            }
+            previous = current
+        }
+        if result.blockingIssue == nil, previous.isEmpty { result.blockingIssue = "Выберите хотя бы одну дорожку в каждом файле." }
+        return result
+    }
+
+    private static func appendTrackDescription(_ track: TrackRow?) -> String {
+        guard let track else { return "нет выбранной дорожки на этой позиции" }
+        let codec = [track.codec, track.codecID == track.codec ? "" : track.codecID].filter { !$0.isEmpty }.joined(separator: " / ")
+        return ["\(track.kind.title), ID \(track.sourceID)", track.name, codec, track.details, track.language].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private static func appendLanguage(_ value: String) -> String? {
+        // Compare known primary languages, ignoring case, region and ISO 639-2 spelling variants.
+        let base = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().prefix { $0 != "-" && $0 != "_" }
+        guard !base.isEmpty, !["und", "mul", "zxx", "mis"].contains(String(base)) else { return nil }
+        let aliases = ["alb": "sqi", "arm": "hye", "baq": "eus", "bur": "mya", "chi": "zho", "cze": "ces",
+                       "dut": "nld", "fre": "fra", "geo": "kat", "ger": "deu", "gre": "ell", "ice": "isl",
+                       "mac": "mkd", "mao": "mri", "may": "msa", "per": "fas", "rum": "ron", "slo": "slk",
+                       "tib": "bod", "wel": "cym"]
+        return Locale.Language(identifier: aliases[String(base)] ?? String(base)).languageCode?.identifier(.alpha3)
+    }
+
     static func prepare(_ job: QueueJob) throws {
         guard !FileManager.default.fileExists(atPath: job.output.path) else { throw StudioError.message("Результат уже существует. Выберите другое имя.") }
         try FileManager.default.createDirectory(at: job.stagingDirectory, withIntermediateDirectories: false)

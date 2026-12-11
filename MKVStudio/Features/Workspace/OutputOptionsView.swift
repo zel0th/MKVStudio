@@ -8,9 +8,12 @@ struct OutputOptionsView: View {
                 Picker("Обработка файлов", selection: Binding(get: { state.project.mode }, set: { state.project.assemblyMode = $0 })) {
                     ForEach(AssemblyMode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }.pickerStyle(.segmented)
-                Text(state.project.mode == .append ? "Файлы идут друг за другом. Дорожки сопоставляются по порядку внутри каждого файла; их кодеки и параметры должны совпадать. Имена и HDR-настройки берутся из первого файла." : "Видео, аудио и субтитры из разных источников собираются в один контейнер.")
+                Text(state.project.mode == .append ? "Файлы идут друг за другом. Выбранные дорожки соединяются по порядку. Имена и HDR-настройки берутся из первого файла." : "Видео, аудио и субтитры из разных источников собираются в один контейнер.")
                     .font(.callout).foregroundStyle(.secondary)
             } header: { Text("Склейка") }
+            if state.project.mode == .append {
+                AppendDiagnosticsSection(report: MKVCommandBuilder.appendDiagnostics(state.project), fileCount: state.files.count)
+            }
             Section("Порядок файлов") {
                 ForEach(Array(state.files.enumerated()), id: \.element.id) { index, file in
                     HStack(spacing: 12) {
@@ -49,5 +52,47 @@ struct OutputOptionsView: View {
         Binding(get: { state.project.split[keyPath: key] }, set: { value in
             var split = state.project.split; split[keyPath: key] = value; state.project.splitOptions = split
         })
+    }
+}
+
+private struct AppendDiagnosticsSection: View {
+    let report: AppendDiagnostics
+    let fileCount: Int
+
+    var body: some View {
+        Section("Сопоставление дорожек") {
+            if fileCount < 2 {
+                Text("Добавьте как минимум два файла для сравнения дорожек.")
+                    .foregroundStyle(.secondary)
+            } else if let issue = report.blockingIssue {
+                diagnostic(title: "Склейка невозможна", message: issue,
+                           icon: "xmark.octagon.fill", color: .red)
+            } else if report.languageWarnings.isEmpty {
+                Label("В выбранных дорожках не обнаружено расхождений", systemImage: "checkmark.circle")
+                    .foregroundStyle(.secondary)
+            }
+            if !report.languageWarnings.isEmpty {
+                diagnostic(title: "Проверьте порядок дорожек", message: report.languageWarnings.joined(separator: "\n\n"),
+                           icon: "exclamationmark.triangle.fill", color: .orange)
+                Text("Языки не меняют порядок склейки. Каждая дорожка соединяется с дорожкой на той же позиции.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func diagnostic(title: String, message: String, icon: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(title).font(.headline)
+            } icon: {
+                Image(systemName: icon).foregroundStyle(color)
+            }
+            Text(verbatim: message)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(Text(verbatim: message))
     }
 }

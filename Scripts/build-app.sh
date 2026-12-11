@@ -13,6 +13,8 @@ trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/MKVStudio.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$STAGE/AppIcon.iconset"
 cp -X "$BIN_DIR/MKVStudio" "$APP/Contents/MacOS/MKVStudio"
+# Remove build-machine paths in debug symbols before signing the release copy.
+/usr/bin/strip -S "$APP/Contents/MacOS/MKVStudio"
 cp -X "$ROOT/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT"/MKVStudio/Assets.xcassets/AppIcon.appiconset/icon_*.png "$STAGE/AppIcon.iconset/"
 cp "$ROOT/MKVStudio/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png" "$STAGE/AppIcon.iconset/icon_512x512@2x.png"

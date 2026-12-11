@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Assemble and inspect Matroska files on your Mac. MKVStudio includes the console tools for remuxing, chapters, attachments and tags.">
+<title>MKVStudio for Mac</title>
+<style>
+:root{color-scheme:light dark;--ink:#17283c;--muted:#455970;--paper:#f6f8fb;--panel:#fff;--line:#c8d3de;--accent:#065ca1}
+@media(prefers-color-scheme:dark){:root{--ink:#ecf1f8;--muted:#b4c4d7;--paper:#101922;--panel:#182430;--line:#37485a;--accent:#87caff}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:1.05rem/1.58 system-ui,sans-serif}main,footer{max-width:54rem;margin:auto;padding:2rem clamp(1rem,5vw,3rem)}header{padding:2rem 0}h1{font-size:clamp(3rem,9vw,5rem);line-height:1.06;letter-spacing:-.05em;margin:.2em 0}h2{font-size:1.35rem;margin:0}p{max-width:64ch}.lead{font-size:1.22rem;color:var(--muted)}a{color:var(--accent);text-underline-offset:3px}.download{display:inline-block;background:var(--ink);color:var(--paper);padding:.65rem 1.1rem;border-radius:.65rem;text-decoration:none;font-weight:650}.box{background:var(--panel);border:1px solid var(--line);padding:1.35rem;border-radius:.9rem}section+section{margin-top:1rem}ol{padding-left:1.4rem}footer{font-size:.9rem;border-top:1px solid var(--line)}code{overflow-wrap:anywhere}
+</style></head>
+<body>
+<main><header>
+<small>macOS · Apple Silicon</small>
+<h1>MKVStudio</h1>
+<p class="lead">Choose the picture, audio and subtitles you want, then save them in a new MKV without re-encoding.</p>
+<p><a class="download" href="https://github.com/zel0th/MKVStudio/releases/download/v0.6.1/MKVStudio-0.6.1-macOS-arm64.dmg">Download v0.6.1 for Mac</a></p>
+<a href="https://github.com/zel0th/MKVStudio/releases/tag/v0.6.1">Release notes and checksum</a> · <a href="https://github.com/zel0th/MKVStudio">Source code</a>
+</header>
+<section class="box"><h2>Check the join before you queue it</h2>
+<p>Append mode joins selected tracks in their listed order. If one file has AAC audio where another has AC-3, the editor identifies the first incompatible pair. If compatible audio tracks carry different known languages, it flags the pairing so you can review it. The app keeps the order you selected.</p></section>
+<section class="box"><h2>Work with Matroska files</h2><p>Combine or split files, edit chapters and tags, manage attachments, inspect tracks and adjust HDR metadata. Your original media stays unchanged. Processing runs locally through the included mkvmerge, mkvinfo, mkvextract and mkvpropedit tools. The interface is in Russian.</p></section>
+<section class="box"><h2>Install on your Mac</h2><p>Requires macOS 14 or later on Apple Silicon (M1 or newer). The download includes its required libraries. Homebrew and a separate installer are unnecessary.</p>
+<ol><li>Download and open the DMG.</li><li>Drag MKVStudio to the Applications folder.</li><li>Eject the disk image and open MKVStudio from Applications.</li></ol>
+<p>This build is signed locally and has not been notarized by Apple. macOS may ask for approval on first launch.</p></section>
+</main><footer><a href="https://github.com/zel0th/MKVStudio/issues">Report an issue</a> · <a href="https://github.com/zel0th/MKVStudio/releases">All releases</a></footer></body></html>

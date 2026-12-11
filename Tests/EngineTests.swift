@@ -220,6 +220,106 @@ struct EngineTests {
         #expect(throws: (any Error).self) { try MKVCommandBuilder.validate(project) }
     }
 
+    @Test("Append rejects the first real AAC/AC-3 pair before creating a job")
+    func appendCodecConflict() async throws {
+        let tools = try tools(), fixture = try Fixture(); defer { fixture.remove() }
+        // Self-generated frames of mono 48 kHz digital silence, encoded once with
+        // FFmpeg AAC-LC/ADTS and AC-3 at 96 kb/s. No encoder needed on test hosts.
+        let frames = [
+            ("AAC", "aac", "//FMQAF//AEYIAc="),
+            ("AC3", "ac3", "C3dOdwxAL4Qpw/51fPnz58+fPnz58+fPnz58+fPnz58+fPnz58+fPnz58+fPnz58+fPnz58+fPnz58+fPnz58+fPnz58+fPnz4y/wxAAAAABvm22222223jx47u7u7u7u7u7u7u7u7u8ePG223zJrWta1rWta1rWta1rWta1AAAAAAG+bbbbbbbbePHju7u7u7u7u7u7u7u7u7x48bbbfMmta1rWta1rWta1rWta1rUAAAAAAb5tttttttt48eO7u7u7u7u7u7u7u7u7vHjxttt8ya1rWta1rWta1rWta1rWtQAAAAABvm22222223jx47u7u7u7u7u7u7u7u7u8ePG223zJrWta1rWta1rWta1rWta1AAAAAAG+bbbbbbbbePHju7u7u7u7u7u7u7u7u7x48bbbfMmta1rWta1rWta1rWta1rUAAAAAAb5tttttttt48eO7u7u7u7u7u7u7u7u7vHjxttt8ya1rWta1rWta1rWta1rWtAAAAAAAAOws")
+        ]
+        var files = [MediaFileItem]()
+        for (name, ext, encoded) in frames {
+            let frame = try #require(Data(base64Encoded: encoded), "Invalid fixture")
+            let elementary = fixture.directory.appendingPathComponent("silence." + ext)
+            var bytes = Data()
+            for _ in 0..<48 { bytes.append(frame) }
+            try bytes.write(to: elementary)
+            let file = fixture.directory.appendingPathComponent(name + ".mkv")
+            let mux = try await ProcessRunner.run(executable: tools.mkvmerge, arguments: ["-o", file.path, "--language", "0:ru", elementary.path])
+            #expect(mux.exitCode == 0, mux.output)
+            files.append(try await ToolLocator.identify(file, tools: tools))
+        }
+        var project = StudioProject(files: files, outputPath: fixture.directory.appendingPathComponent("failed.mkv").path)
+        project.assemblyMode = .append
+        let preview = MKVCommandBuilder.appendDiagnostics(project)
+        let issue = try #require(preview.blockingIssue, "Missing append incompatibility")
+        for fact in ["AAC.mkv", "AC3.mkv", "A_AAC", "A_AC3", "48000", "ID 0"] { #expect(issue.contains(fact), issue) }
+        #expect(preview.languageWarnings.isEmpty)
+        do {
+            _ = try MKVCommandBuilder.makeJob(project: project, tools: tools)
+            #expect(false, "Incompatible streams unexpectedly accepted")
+        } catch let error as StudioError {
+            #expect(error.localizedDescription == issue)
+        }
+
+        // Build a three-segment snapshot from the identified tracks. Leave a
+        // conflicting pair deselected and place two real conflicts after it.
+        let aac = files[0].tracks[0], ac3 = files[1].tracks[0]
+        func segment(_ name: String, _ rows: [TrackRow]) -> MediaFileItem {
+            var file = files[0]
+            file.url = fixture.directory.appendingPathComponent(name)
+            file.tracks = rows.enumerated().map { i, row in
+                var row = row; row.id = UUID(); row.sourceID = i; row.included = i != 0; return row
+            }
+            return file
+        }
+        project.files = [segment("first.mkv", [aac, aac, aac]), segment("second.mkv", [ac3, aac, ac3]),
+                         segment("third.mkv", [aac, ac3, aac])]
+        let firstConflict = try #require(MKVCommandBuilder.appendDiagnostics(project).blockingIssue, "Lost the second selected slot")
+        for fact in ["Позиция 2", "ID 2", "first.mkv", "second.mkv", "A_AAC", "A_AC3"] { #expect(firstConflict.contains(fact), firstConflict) }
+        #expect(!firstConflict.contains("third.mkv"))
+    }
+
+    @Test("Swapped RU/EN audio warns for both positional pairs and preserves PCM routing")
+    func appendPositionalLanguages() async throws {
+        let tools = try tools(), fixture = try Fixture(); defer { fixture.remove() }
+        var files = [MediaFileItem](), payloads = [Data]()
+        for (index, languages) in [["ru", "en"], ["en", "ru"]].enumerated() {
+            let file = fixture.directory.appendingPathComponent("segment-\(index).mkv")
+            var args = ["-o", file.path]
+            for (slot, language) in languages.enumerated() {
+                var wav = try Data(contentsOf: fixture.wave)
+                let sample = UInt8(index * 2 + slot + 1)
+                let payload = Data(repeating: sample, count: wav.count - 44)
+                wav.replaceSubrange(44..<wav.count, with: payload)
+                payloads.append(payload)
+                let url = fixture.directory.appendingPathComponent("tone-\(index)-\(slot).wav")
+                try wav.write(to: url)
+                args += ["--language", "0:" + language, url.path]
+            }
+            let mux = try await ProcessRunner.run(executable: tools.mkvmerge, arguments: args)
+            #expect(mux.exitCode == 0, mux.output)
+            files.append(try await ToolLocator.identify(file, tools: tools))
+        }
+        var project = StudioProject(files: files, outputPath: fixture.directory.appendingPathComponent("joined.mkv").path)
+        project.assemblyMode = .append
+        let preview = MKVCommandBuilder.appendDiagnostics(project)
+        #expect(preview.blockingIssue == nil)
+        #expect(preview.languageWarnings.count == 2)
+        for (slot, warning) in preview.languageWarnings.enumerated() {
+            let lines = warning.split(separator: "\n")
+            let first = try #require(lines.first(where: { $0.contains("segment-0.mkv") }), "Missing first segment")
+            let second = try #require(lines.first(where: { $0.contains("segment-1.mkv") }), "Missing second segment")
+            #expect(first.contains("ID \(slot)") && second.contains("ID \(slot)"), warning)
+            #expect(first.hasSuffix(slot == 0 ? "ru" : "en") && second.hasSuffix(slot == 0 ? "en" : "ru"), warning)
+        }
+        let job = try MKVCommandBuilder.makeJob(project: project, tools: tools)
+        try await run(job)
+        let joined = try await ToolLocator.identify(job.output, tools: tools)
+        #expect(joined.tracks.map(\.language) == ["ru", "en"])
+        for (slot, track) in joined.tracks.enumerated() {
+            let raw = fixture.directory.appendingPathComponent("joined-\(slot).wav")
+            let result = try await ProcessRunner.run(executable: tools.mkvextract, arguments: [job.output.path, "tracks", "\(track.sourceID):\(raw.path)"])
+            #expect(result.exitCode == 0, result.output)
+            #expect(try pcm(raw) == payloads[slot] + payloads[slot + 2])
+        }
+        project.files[1].tracks[0].language = "und"
+        project.files[1].tracks[1].language = "eng"
+        #expect(MKVCommandBuilder.appendDiagnostics(project).languageWarnings.isEmpty)
+    }
+
     @Test("Split modes produce atomic directories with real parts")
     func splitFiles() async throws {
         let tools = try tools(), fixture = try Fixture(); defer { fixture.remove() }

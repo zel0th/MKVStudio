@@ -62,7 +62,10 @@ final class AppState {
     var activeJob: QueueJob? { jobs.first { $0.state == .running } }
     var waitingCount: Int { jobs.filter { $0.state == .waiting }.count }
     var selectedJob: QueueJob? { jobs.first { $0.id == selectedJobID } ?? jobs.last }
-    var canMux: Bool { tools != nil && tracks.contains(where: \.included) && !isImporting }
+    var canMux: Bool {
+        guard tools != nil, !isImporting, tracks.contains(where: \.included) else { return false }
+        return project.mode != .append || MKVCommandBuilder.appendDiagnostics(project).blockingIssue == nil
+    }
 
     func bootstrap() async {
         guard !bootstrapped else { return }; bootstrapped = true

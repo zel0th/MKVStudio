@@ -40,6 +40,8 @@ func expectCancellation<T>(_ action: () async throws -> T) async throws {
         try await tests.cancellation(); print("PASS process cancellation")
         try await tests.multipleSources(); print("PASS multiple sources with video, audio and subtitles")
         try await tests.appendFiles(); print("PASS append, explicit mappings and PCM equality")
+        try await tests.appendCodecConflict(); print("PASS identified AAC/AC-3 conflict and actionable queue rejection")
+        try await tests.appendPositionalLanguages(); print("PASS swapped RU/EN warnings and byte-identical positional PCM routing")
         try await tests.splitFiles(); print("PASS split duration, size, timestamps, parts and PCM equality")
         try await tests.chapters(); print("PASS chapter XML, nested chapters, extraction and chapter splitting")
         try await tests.hdrMetadata(); print("PASS HDR metadata and unchanged video stream")
@@ -70,7 +72,7 @@ func expectCancellation<T>(_ action: () async throws -> T) async throws {
         let bundled = BundledToolsTests()
         try bundled.discovery(); print("PASS bundled precedence, external overrides, missing helpers and no host tools")
         try await bundled.relocation(); print("PASS relocated queued tools, tag processing and real output")
-        print("35 integration checks passed")
+        print("37 integration checks passed")
     }
 }
 '''
