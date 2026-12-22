@@ -164,9 +164,21 @@ enum MKVCommandBuilder {
 
     static func prepare(_ job: QueueJob) throws {
         guard !FileManager.default.fileExists(atPath: job.output.path) else { throw StudioError.message("Результат уже существует. Выберите другое имя.") }
-        try FileManager.default.createDirectory(at: job.stagingDirectory, withIntermediateDirectories: false)
-        if job.isExtraction || job.splitOutput == true { try FileManager.default.createDirectory(at: job.stagedOutput, withIntermediateDirectories: false) }
-        if let xml = job.chapterXML { try xml.write(to: job.stagingDirectory.appendingPathComponent("chapters.xml"), atomically: true, encoding: .utf8) }
+        for stamp in job.seasonSourceStamps ?? [] { try stamp.verify() }
+        let manager = FileManager.default
+        guard !manager.fileExists(atPath: job.stagingDirectory.path),
+              (try? manager.destinationOfSymbolicLink(atPath: job.stagingDirectory.path)) == nil else {
+            throw StudioError.message("Временная папка уже существует. Создайте новое задание.")
+        }
+        try manager.createDirectory(at: job.stagingDirectory, withIntermediateDirectories: false)
+        do {
+            if job.isExtraction || job.splitOutput == true { try manager.createDirectory(at: job.stagedOutput, withIntermediateDirectories: false) }
+            if let xml = job.chapterXML { try xml.write(to: job.stagingDirectory.appendingPathComponent("chapters.xml"), atomically: true, encoding: .utf8) }
+        } catch {
+            // Only remove a directory this invocation successfully created.
+            try? manager.removeItem(at: job.stagingDirectory)
+            throw error
+        }
     }
 
     static func extractJob(file: MediaFileItem, track: TrackRow, outputDirectory: URL, tools: ValidatedTools) throws -> QueueJob {

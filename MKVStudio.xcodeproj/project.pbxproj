@@ -43,6 +43,8 @@
 	A10000000000000000000043 /* KinopoiskState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000043; };
 	A10000000000000000000044 /* KinopoiskSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000044; };
 	A10000000000000000000045 /* KinopoiskSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000045; };
+	A10000000000000000000046 /* SeasonPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000046 /* SeasonPreparation.swift */; };
+	A10000000000000000000047 /* SeasonPreparationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000047 /* SeasonPreparationView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -83,6 +85,8 @@
 	A20000000000000000000043 /* KinopoiskState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MKVStudio/App/KinopoiskState.swift"; sourceTree = SOURCE_ROOT; };
 	A20000000000000000000044 /* KinopoiskSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MKVStudio/Features/Workspace/KinopoiskSearchView.swift"; sourceTree = SOURCE_ROOT; };
 	A20000000000000000000045 /* KinopoiskSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MKVStudio/Features/Workspace/KinopoiskSettingsView.swift"; sourceTree = SOURCE_ROOT; };
+	A20000000000000000000046 /* SeasonPreparation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MKVStudio/Core/Models/SeasonPreparation.swift"; sourceTree = SOURCE_ROOT; };
+	A20000000000000000000047 /* SeasonPreparationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MKVStudio/Features/Workspace/SeasonPreparationView.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -100,6 +104,8 @@
 		isa = PBXGroup;
 		children = (
 			A20000000000000000000025 /* HDRInspector.swift */,
+			A20000000000000000000047 /* SeasonPreparationView.swift */,
+			A20000000000000000000046 /* SeasonPreparation.swift */,
 			A20000000000000000000024 /* ChapterEditorView.swift */,
 			A20000000000000000000023 /* OutputOptionsView.swift */,
 			A20000000000000000000022 /* AdvancedState.swift */,
@@ -333,6 +339,8 @@
 			A10000000000000000000041 /* BoundedHTTP.swift in Sources */,
 			A10000000000000000000040 /* KinopoiskClient.swift in Sources */,
 			A10000000000000000000025 /* HDRInspector.swift in Sources */,
+			A10000000000000000000047 /* SeasonPreparationView.swift in Sources */,
+			A10000000000000000000046 /* SeasonPreparation.swift in Sources */,
 			A10000000000000000000024 /* ChapterEditorView.swift in Sources */,
 			A10000000000000000000023 /* OutputOptionsView.swift in Sources */,
 			A10000000000000000000022 /* AdvancedState.swift in Sources */,

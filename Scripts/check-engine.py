@@ -72,7 +72,11 @@ func expectCancellation<T>(_ action: () async throws -> T) async throws {
         let bundled = BundledToolsTests()
         try bundled.discovery(); print("PASS bundled precedence, external overrides, missing helpers and no host tools")
         try await bundled.relocation(); print("PASS relocated queued tools, tag processing and real output")
-        print("37 integration checks passed")
+        let season = SeasonPreparationTests()
+        try season.episodeKeys(); print("PASS season episode identification and ambiguity rejection")
+        try await season.mappingAndCollisions(); print("PASS season mapping, atomic queue, collision and source-change checks")
+        try await season.threeEpisodes(); print("PASS three real season episodes, RU flags, encoded streams, attachments and rollback")
+        print("40 integration checks passed")
     }
 }
 '''

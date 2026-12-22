@@ -28,6 +28,7 @@ struct RootSplitView: View {
             }
         }
         .quickLookPreview($state.previewURL)
+        .sheet(isPresented: $state.seasonPreparationPresented) { SeasonPreparationView(state: state) }
         .onChange(of: state.previewURL) { if state.previewURL == nil { state.dismissPreview() } }
         .background(StudioWindowAnchor(role: .main))
         .preferredColorScheme(state.appearance == "light" ? .light : state.appearance == "dark" ? .dark : nil)
@@ -40,6 +41,8 @@ struct RootSplitView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: state.importFiles) { Label("Добавить файлы", systemImage: "plus") }.help("Добавить файлы · ⌘O").disabled(state.isImporting)
                 Menu {
+                    Button("Подготовить сезон для Infuse…") { state.seasonPreparationPresented = true }.disabled(state.tools == nil)
+                    Divider()
                     Button("Открыть проект…", action: state.openProject)
                     Button("Сохранить проект…", action: state.saveProject)
                     Divider()

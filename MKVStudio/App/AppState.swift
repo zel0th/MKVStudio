@@ -38,6 +38,7 @@ final class AppState {
     var infoText = "Выберите исходный Matroska-файл, чтобы изучить его структуру."
     var isReadingInfo = false
     var queueRunning = false
+    var seasonPreparationPresented = false
     var appearance = "system" {
         didSet { if persistenceEnabled { defaults.set(appearance, forKey: "appearance") } }
     }
@@ -218,6 +219,23 @@ final class AppState {
         if !files.isEmpty { queuedWorkspaces[job.id] = (metadataGeneration, completionSnapshot) }
         jobs.append(job); selectedJobID = job.id; selectedSection = .queue; saveHistory()
     }
+    func addSeasonJobs(_ additions: [QueueJob]) throws {
+        guard !queueRunning, !additions.isEmpty else {
+            throw StudioError.message("Сначала дождитесь завершения текущей очереди.")
+        }
+        var destinations = Set(jobs.filter { $0.state == .waiting || $0.state == .running }.map { SeasonPreparation.collisionKey($0.output) })
+        for job in additions {
+            guard destinations.insert(SeasonPreparation.collisionKey(job.output)).inserted else {
+                throw StudioError.message("Задание с результатом «\(job.output.lastPathComponent)» уже есть в очереди.")
+            }
+        }
+        // All-or-nothing insertion. A season job does not own the ordinary workspace
+        // and must not clear any currently open manual project after completion.
+        jobs.append(contentsOf: additions)
+        selectedJobID = additions.first?.id
+        selectedSection = .queue
+        saveHistory()
+    }
     func startQueue() {
         guard !queueRunning else { return }
         queueRunning = true
@@ -234,9 +252,11 @@ final class AppState {
         let currentToken = ProcessToken(); token = currentToken
         updateJob(id) { $0.state = .running; $0.progress = 0; $0.log = "" }; saveHistory()
         defer { token = nil; saveHistory() }
+        var preparedStage = false
         do {
             guard !FileManager.default.fileExists(atPath: job.output.path) else { throw StudioError.message("Файл результата уже существует. Исходные данные не изменены.") }
             try MKVCommandBuilder.prepare(job)
+            preparedStage = true
             if let source = job.copySource {
                 try await Task.detached(priority: .userInitiated) { try FileManager.default.copyItem(at: source, to: job.stagedOutput) }.value
                 if currentToken.isCancelled { throw CancellationError() }
@@ -261,8 +281,8 @@ final class AppState {
         } catch {
             let cancelled = error is CancellationError
             updateJob(id) { $0.state = cancelled ? .cancelled : .failed; $0.log += "\n\(cancelled ? "Операция отменена." : error.localizedDescription)"; $0.log = String($0.log.suffix(100_000)) }
-            // Only this job's unique temporary directory is removed.
-            try? FileManager.default.removeItem(at: job.stagingDirectory)
+            // A failed preflight must not delete a pre-existing stage or a symlink.
+            if preparedStage { try? FileManager.default.removeItem(at: job.stagingDirectory) }
         }
     }
     private func receive(_ lines: [String], for id: UUID) {

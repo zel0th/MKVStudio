@@ -1,0 +1,62 @@
+name: Infuse season native preview
+
+# An exact development branch only; never a generic push, PR, or release workflow.
+on:
+  push:
+    branches:
+      - codex/infuse-season-preparation
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mkvstudio-infuse-season-preview
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Require hosted Apple Silicon and the existing build prerequisites
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcodebuild -version
+          swift --version
+          python3 --version
+          for tool in /usr/libexec/PlistBuddy /usr/bin/curl /usr/bin/hdiutil /usr/bin/codesign /usr/bin/otool /usr/bin/lipo /usr/bin/sandbox-exec /usr/bin/strip /usr/bin/ditto; do
+            test -x "$tool"
+          done
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build standalone preview
+        # Existing script downloads and verifies the pinned upstream console-tool
+        # image and sources, embeds their dependency closure and signs ad hoc.
+        # No Homebrew installation or additional build-time dependencies.
+        run: bash Scripts/build-app.sh
+      - name: Run complete integration tests without host console tools
+        run: |
+          set -euo pipefail
+          export MKVSTUDIO_TOOLS_DIRECTORY="$PWD/build/MKVStudio.app/Contents/Helpers/ConsoleTools"
+          export MKVSTUDIO_ISOLATE_TOOLS=1
+          python3 Scripts/check-engine.py | tee build/preview-integration.txt
+      - name: Validate preview archive checksum
+        run: |
+          cd build
+          shasum -a 256 -c SHA256SUMS.txt
+      - name: Upload tested preview only
+        uses: actions/upload-artifact@v4
+        with:
+          name: MKVStudio-infuse-season-preview-${{ github.sha }}
+          path: |
+            build/MKVStudio-*-macOS-arm64.zip
+            build/SHA256SUMS.txt
+            build/preview-integration.txt
+          retention-days: 7
+          if-no-files-found: error

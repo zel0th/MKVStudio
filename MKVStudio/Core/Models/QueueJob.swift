@@ -26,6 +26,8 @@ struct QueueJob: Identifiable, Codable, Sendable {
     var splitOutput: Bool?
     var chapterXML: String?
     var tagOptions: TagJobOptions?
+    // Optional for compatibility with existing persisted single-file jobs.
+    var seasonSourceStamps: [SeasonSourceStamp]?
 
     func relocatingBundledTools(to bundleURL: URL = Bundle.main.bundleURL) -> Self {
         var job = self
