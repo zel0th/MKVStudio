@@ -26,7 +26,10 @@ final class ProcessToken: @unchecked Sendable {
 }
 
 enum ProcessRunner {
-    static func run(executable: URL, arguments: [String], token: ProcessToken = ProcessToken(), outputLimit: Int = 32 * 1024 * 1024, onLine: @escaping @Sendable (String) -> Void = { _ in }) async throws -> ProcessExecutionResult {
+    // Pass the bounded thread-safe mailbox directly instead of converting a UI
+    // actor-isolated closure to an escaping Sendable callback. Swift 6.3.3's
+    // optimized IRGen crashed while emitting a matching String callback thunk.
+    static func run(executable: URL, arguments: [String], token: ProcessToken = ProcessToken(), outputLimit: Int = 32 * 1024 * 1024, outputBuffer: ProcessOutputBuffer? = nil) async throws -> ProcessExecutionResult {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -59,15 +62,15 @@ enum ProcessRunner {
                             while let end = pending.firstIndex(where: { $0 == 10 || $0 == 13 }) {
                                 let line = String(decoding: pending[..<end], as: UTF8.self)
                                 pending.removeSubrange(...end)
-                                if !line.isEmpty { onLine(line) }
+                                if !line.isEmpty { outputBuffer?.append(line) }
                             }
                             // Bound partial lines too, including malformed or newline-free output.
                             if pending.count > 65536 {
-                                onLine(String(decoding: pending.prefix(65536), as: UTF8.self))
+                                outputBuffer?.append(String(decoding: pending.prefix(65536), as: UTF8.self))
                                 pending = Data(pending.dropFirst(65536))
                             }
                         }
-                        if !pending.isEmpty { onLine(String(decoding: pending, as: UTF8.self)) }
+                        if !pending.isEmpty { outputBuffer?.append(String(decoding: pending, as: UTF8.self)) }
                         process.waitUntilExit()
                         try? pipe.fileHandleForReading.close()
                         if token.isCancelled { throw CancellationError() }

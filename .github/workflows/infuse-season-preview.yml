@@ -28,6 +28,9 @@ jobs:
           sw_vers
           xcodebuild -version
           swift --version
+          # Diagnostic from the failed Swift 6.3.3 optimized build. This identifies
+          # the precise old thunk using the same toolchain, without recompiling it.
+          xcrun swift-demangle '$sSSScA_pSgIeAghgg_SSIeAghn_TR'
           python3 --version
           for tool in /usr/libexec/PlistBuddy /usr/bin/curl /usr/bin/hdiutil /usr/bin/codesign /usr/bin/otool /usr/bin/lipo /usr/bin/sandbox-exec /usr/bin/strip /usr/bin/ditto; do
             test -x "$tool"

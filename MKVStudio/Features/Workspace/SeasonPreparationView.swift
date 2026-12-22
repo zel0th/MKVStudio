@@ -40,6 +40,8 @@ struct SeasonPreparationView: View {
                         TextField("Сериал — на английском", text: $naming.englishSeries)
                         TextField("Сериал — на русском", text: $naming.russianSeries)
                         TextField("Год (необязательно)", text: $naming.year)
+                        Text("В имена файлов не попадают символы ? * < > | и двойные кавычки; внутри MKV оригинальное название сохраняется.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         Toggle("Сделать добавленную русскую озвучку основной", isOn: $naming.russianAudioDefault)
                         HStack {
                             Text(naming.outputDirectory?.path ?? "Папка для новых MKV не выбрана").lineLimit(1).truncationMode(.middle).help(naming.outputDirectory?.path ?? "")

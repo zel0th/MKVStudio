@@ -61,8 +61,27 @@ struct SeasonPreparationTests {
         let titled = try SeasonPreparation.applyTitles("1\tFirst\tПервый\n2\tSecond\tВторой\n3\tThird\tТретий", to: matched)
         var naming = SeasonNaming(englishSeries: "Series", russianSeries: "Сериал", year: "2026", outputDirectory: fixture.directory)
         #expect(try SeasonPreparation.filename(for: titled[0], naming: naming) == "Series - Сериал (2026) S02E01 - First - Первый.mkv")
+        var question = titled[0]
+        question.englishTitle = "What's next?"
+        question.russianTitle = "Что дальше?"
+        #expect(try SeasonPreparation.filename(for: question, naming: naming) == "Series - Сериал (2026) S02E01 - What's next - Что дальше.mkv")
+        let normalized = try SeasonPreparation.project(for: question, naming: naming)
+        #expect(normalized.title == "Series - Сериал (2026) S02E01 - What's next? - Что дальше?")
+        let args = MKVCommandBuilder.remux(project: normalized, output: MKVCommandBuilder.destination(normalized))
+        #expect(args.contains(normalized.title), "Literal title including question marks is passed to mkvmerge")
+        var punctuationOnly = question
+        punctuationOnly.russianTitle = "???"
+        #expect(throws: (any Error).self) { _ = try SeasonPreparation.filename(for: punctuationOnly, naming: naming) }
+        var pathLike = question
+        pathLike.englishTitle = "Episode\\unexpected"
+        #expect(throws: (any Error).self) { _ = try SeasonPreparation.filename(for: pathLike, naming: naming) }
         let tool = URL(fileURLWithPath: "/bin/true")
         let tools = ValidatedTools(mkvmerge: tool, mkvinfo: tool, mkvextract: tool, mkvpropedit: tool)
+        let normalizedOutput = MKVCommandBuilder.destination(normalized)
+        try Data("occupied normalized name".utf8).write(to: normalizedOutput)
+        #expect(throws: (any Error).self) { _ = try SeasonPreparation.jobs(episodes: [question], naming: naming, tools: tools) }
+        #expect(try String(contentsOf: normalizedOutput, encoding: .utf8) == "occupied normalized name")
+        try FileManager.default.removeItem(at: normalizedOutput)
         let jobs = try SeasonPreparation.jobs(episodes: titled, naming: naming, tools: tools)
         let state = AppState(persistenceEnabled: false)
         try state.addSeasonJobs([jobs[1]])
@@ -130,7 +149,7 @@ struct SeasonPreparationTests {
                 before[url] = try Data(contentsOf: url)
             }
         }
-        let episodes = try SeasonPreparation.applyTitles("1\tFirst\tПервый\n2\tSecond\tВторой\n3\tThird\tТретий",
+        let episodes = try SeasonPreparation.applyTitles("1\tFirst?\tПервый?\n2\tSecond\tВторой\n3\tThird\tТретий",
                                                          to: SeasonPreparation.match(inputs, season: 2))
         let naming = SeasonNaming(englishSeries: "Series", russianSeries: "Сериал", year: "2026", outputDirectory: output, poster: fixture.cover)
         let jobs = try SeasonPreparation.jobs(episodes: episodes, naming: naming, tools: tools)
@@ -144,6 +163,10 @@ struct SeasonPreparationTests {
             #expect(state.project == manual, "Season jobs must not clear a manual workspace")
             #expect(!FileManager.default.fileExists(atPath: job.stagingDirectory.path))
             let actual = try await ToolLocator.identify(job.output, tools: tools)
+            if index == 0 {
+                #expect(job.output.lastPathComponent == "Series - Сериал (2026) S02E01 - First - Первый.mkv")
+                #expect(actual.title == "Series - Сериал (2026) S02E01 - First? - Первый?")
+            }
             #expect(actual.tracks.map(\.kind) == [.video, .audio, .audio, .subtitles, .subtitles])
             #expect(actual.tracks[1].language == "ja" && actual.tracks[2].language == "ru")
             #expect(!actual.tracks[1].defaultTrack && actual.tracks[2].defaultTrack)

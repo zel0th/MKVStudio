@@ -441,10 +441,12 @@ struct EngineTests {
     @Test("Output capture and UI mailbox stay bounded with newline-free and noisy output")
     func boundedOutput() async throws {
         let buffer = ProcessOutputBuffer()
-        let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/head"), arguments: ["-c", "4194304", "/dev/zero"], outputLimit: 65536) { buffer.append($0) }
+        let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/head"), arguments: ["-c", "4194304", "/dev/zero"], outputLimit: 65536, outputBuffer: buffer)
         #expect(result.exitCode == 0)
         #expect(result.output.utf8.count < 66000)
-        #expect(buffer.drain().reduce(0) { $0 + $1.utf8.count } <= 100000)
+        let captured = buffer.drain()
+        #expect(!captured.isEmpty, "The concrete output mailbox must still receive actual process output")
+        #expect(captured.reduce(0) { $0 + $1.utf8.count } <= 100000)
         for index in 0..<30000 { buffer.append("Diagnostic line \(index)"); buffer.append("#GUI#progress \(index % 101)%") }
         let lines = buffer.drain()
         #expect(lines.last == "#GUI#progress 2%")

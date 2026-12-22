@@ -200,17 +200,31 @@ enum SeasonPreparation {
 
     private static func validName(_ raw: String, field: String) throws -> String {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prohibited = CharacterSet(charactersIn: "/:").union(.controlCharacters)
+        let prohibited = CharacterSet(charactersIn: "/:\\").union(.controlCharacters)
         guard !value.isEmpty, value != ".", value != "..",
               value.rangeOfCharacter(from: prohibited) == nil else {
-            throw StudioError.message("\(field): введите название без двоеточия, косой черты и управляющих символов.")
+            throw StudioError.message("\(field): введите название без двоеточия, прямой или обратной косой черты и управляющих символов.")
         }
         // Keep hidden Unix files and misleading path-like input out of generated names.
         guard !value.hasPrefix(".") else { throw StudioError.message("\(field): название не должно начинаться с точки.") }
         return value
     }
 
-    static func filename(for episode: SeasonEpisode, naming: SeasonNaming) throws -> String {
+    private struct Names {
+        let filename: String
+        let metadataTitle: String
+    }
+
+    private static func safeFilenameComponent(_ raw: String, field: String) throws -> String {
+        // Removing Windows/SMB-incompatible punctuation here does not change the
+        // displayed or Matroska title. Revalidate so punctuation-only names fail
+        // instead of turning into an empty or hidden/path-like filename component.
+        let forbidden = CharacterSet(charactersIn: "?*<>|\"")
+        let sanitized = raw.components(separatedBy: forbidden).joined()
+        return try validName(sanitized, field: field)
+    }
+
+    private static func names(for episode: SeasonEpisode, naming: SeasonNaming) throws -> Names {
         let seriesEN = try validName(naming.englishSeries, field: "Английское название сериала")
         let seriesRU = try validName(naming.russianSeries, field: "Русское название сериала")
         let titleEN = try validName(episode.englishTitle, field: "\(episode.id.label): английское название")
@@ -219,13 +233,31 @@ enum SeasonPreparation {
         guard year.isEmpty || (year.count == 4 && year.utf8.allSatisfy { (48...57).contains($0) }) else {
             throw StudioError.message("Год должен состоять из четырёх цифр.")
         }
-        let show = seriesEN == seriesRU ? seriesEN : "\(seriesEN) - \(seriesRU)"
-        let title = titleEN == titleRU ? titleEN : "\(titleEN) - \(titleRU)"
-        let result = "\(show)\(year.isEmpty ? "" : " (\(year))") \(episode.id.label) - \(title).mkv"
-        guard result.utf8.count <= 240 else {
+        let yearSuffix = year.isEmpty ? "" : " (\(year))"
+        func stem(_ seriesEN: String, _ seriesRU: String, _ titleEN: String, _ titleRU: String) -> String {
+            let show = seriesEN == seriesRU ? seriesEN : "\(seriesEN) - \(seriesRU)"
+            let title = titleEN == titleRU ? titleEN : "\(titleEN) - \(titleRU)"
+            return "\(show)\(yearSuffix) \(episode.id.label) - \(title)"
+        }
+        let metadataTitle = stem(seriesEN, seriesRU, titleEN, titleRU)
+        guard metadataTitle.utf8.count <= 4096 else {
+            throw StudioError.message("\(episode.id.label): слишком длинное название эпизода.")
+        }
+        let result = try stem(
+            safeFilenameComponent(seriesEN, field: "Английское название сериала"),
+            safeFilenameComponent(seriesRU, field: "Русское название сериала"),
+            safeFilenameComponent(titleEN, field: "\(episode.id.label): английское название"),
+            safeFilenameComponent(titleRU, field: "\(episode.id.label): русское название")
+        ) + ".mkv"
+        let normalized = result.precomposedStringWithCanonicalMapping
+        guard normalized.utf8.count <= 240 else {
             throw StudioError.message("\(episode.id.label): слишком длинное имя файла. Сократите названия.")
         }
-        return result.precomposedStringWithCanonicalMapping
+        return Names(filename: normalized, metadataTitle: metadataTitle)
+    }
+
+    static func filename(for episode: SeasonEpisode, naming: SeasonNaming) throws -> String {
+        try names(for: episode, naming: naming).filename
     }
 
     static func collisionKey(_ url: URL) -> String {
@@ -277,8 +309,8 @@ enum SeasonPreparation {
             sidecar.tracks[0].forced = role == .signs
             files.append(sidecar)
         }
-        let name = try filename(for: episode, naming: naming)
-        var project = StudioProject(files: files, title: String(name.dropLast(4)), outputPath: directory.appendingPathComponent(name).path)
+        let name = try names(for: episode, naming: naming)
+        var project = StudioProject(files: files, title: name.metadataTitle, outputPath: directory.appendingPathComponent(name.filename).path)
         if let url = naming.poster {
             let attachment = try posterAttachment(url)
             let existingCoverNames = Set(["cover.jpg", "cover.jpeg", "cover.png"])

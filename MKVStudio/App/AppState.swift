@@ -269,7 +269,7 @@ final class AppState {
                 }
             }
             defer { updates.cancel() }
-            let result = try await ProcessRunner.run(executable: job.executable, arguments: job.arguments, token: currentToken, outputLimit: 1_048_576) { buffer.append($0) }
+            let result = try await ProcessRunner.run(executable: job.executable, arguments: job.arguments, token: currentToken, outputLimit: 1_048_576, outputBuffer: buffer)
             receive(buffer.drain(), for: id)
             guard result.exitCode <= 1 else { throw StudioError.message(result.output) }
             let tagWarnings = try await MetadataService.applyTags(job, token: currentToken)
