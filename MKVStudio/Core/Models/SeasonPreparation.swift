@@ -289,11 +289,14 @@ enum SeasonPreparation {
         guard let directory = naming.outputDirectory else { throw StudioError.message("Выберите папку для новых файлов.") }
         var base = episode.video
         let hasDefaultRussian = naming.russianAudioDefault && episode.sidecars[.russianAudio] != nil
-        // All source streams remain in output. No original audio is deleted, and only
-        // an explicitly selected signs track gets forced-display in the result.
+        let hasReplacementSigns = episode.sidecars[.signs] != nil
+        // Keep existing subtitle forced flags unless the user explicitly selects
+        // replacement signs. Audio and other non-subtitle tracks are never forced.
         for i in base.tracks.indices {
             base.tracks[i].included = true
-            base.tracks[i].forced = false
+            if hasReplacementSigns || base.tracks[i].kind != .subtitles {
+                base.tracks[i].forced = false
+            }
             if hasDefaultRussian && base.tracks[i].kind == .audio { base.tracks[i].defaultTrack = false }
         }
         var files = [base]

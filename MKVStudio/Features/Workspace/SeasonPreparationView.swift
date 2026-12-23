@@ -54,7 +54,7 @@ struct SeasonPreparationView: View {
                             Button("Постер…", action: choosePoster)
                             if naming.poster != nil { Button("Убрать") { naming.poster = nil } }
                         }
-                        Text("Флаг forced снимается с исходных дорожек и полных субтитров, ставится только на явно выбранные надписи. Постер добавляется во вложения, но Infuse может использовать свои метаданные.")
+                        Text("Если выбраны новые надписи, флаг forced ставится только на них; иначе исходные флаги субтитров сохраняются. Аудио и добавляемые полные субтитры не получают forced. Постер добавляется во вложения, но Infuse может использовать свои метаданные.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }.padding(8)
                 }

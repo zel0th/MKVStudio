@@ -210,4 +210,67 @@ struct SeasonPreparationTests {
         #expect(!FileManager.default.fileExists(atPath: retry[1].stagingDirectory.path))
         #expect(state.project == manual)
     }
+
+    @Test("Embedded forced subtitles survive without replacement; new signs become the only forced track")
+    func embeddedForcedSubtitlePolicy() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let tools = try EngineTests().tools()
+        let sample = ProcessInfo.processInfo.environment["MKVSTUDIO_SAMPLE_PATH"] ??
+            URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Samples/Видео.mp4").path
+        let source = fixture.directory.appendingPathComponent("Series S02E01.mkv")
+        let audio = fixture.directory.appendingPathComponent("Russian S02E01.mka")
+        let full = fixture.directory.appendingPathComponent("S02E01 full.mks")
+        let signs = fixture.directory.appendingPathComponent("S02E01 signs.srt")
+        try "1\n00:00:00,000 --> 00:00:00,500\nНовые надписи\n\n".write(to: signs, atomically: true, encoding: .utf8)
+        let a = try await ProcessRunner.run(executable: tools.mkvmerge, arguments: [
+            "-o", source.path, "--no-audio", "--no-subtitles", sample,
+            "--language", "0:ja", "--forced-display-flag", "0:1", fixture.wave.path,
+            "--language", "0:ru", "--track-name", "0:Embedded signs", "--forced-display-flag", "0:1", fixture.subtitle.path,
+            "--language", "0:ru", "--track-name", "0:Embedded captions", "--forced-display-flag", "0:0", signs.path
+        ])
+        #expect(a.exitCode <= 1, a.output)
+        let b = try await ProcessRunner.run(executable: tools.mkvmerge, arguments: [
+            "-o", audio.path, "--language", "0:ru", "--forced-display-flag", "0:1", fixture.wave.path
+        ])
+        #expect(b.exitCode <= 1, b.output)
+        let c = try await ProcessRunner.run(executable: tools.mkvmerge, arguments: [
+            "-o", full.path, "--language", "0:ru", "--forced-display-flag", "0:1", fixture.subtitle.path
+        ])
+        #expect(c.exitCode <= 1, c.output)
+
+        let original = try await ToolLocator.identify(source, tools: tools)
+        let russianAudio = try await ToolLocator.identify(audio, tools: tools)
+        let fullCaptions = try await ToolLocator.identify(full, tools: tools)
+        let newSigns = try await ToolLocator.identify(signs, tools: tools)
+        #expect(original.tracks.filter { $0.kind == .subtitles && $0.forced }.map(\.name) == ["Embedded signs"])
+        #expect(original.tracks.contains { $0.kind == .audio && $0.forced })
+        #expect(russianAudio.tracks[0].forced && fullCaptions.tracks[0].forced)
+        let before = try [source, audio, full, signs].map { try Data(contentsOf: $0) }
+        for replacement in [false, true] {
+            var inputs: [SeasonRole: [MediaFileItem]] = [
+                .video: [original], .russianAudio: [russianAudio], .subtitles: [fullCaptions]
+            ]
+            if replacement { inputs[.signs] = [newSigns] }
+            let episodes = try SeasonPreparation.applyTitles("1\tEpisode\tЭпизод", to: SeasonPreparation.match(inputs, season: 2))
+            let output = fixture.directory.appendingPathComponent(replacement ? "replacement" : "preservation", isDirectory: true)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            let naming = SeasonNaming(englishSeries: "Series", russianSeries: "Сериал", year: "2026", outputDirectory: output)
+            let job = try #require(SeasonPreparation.jobs(episodes: episodes, naming: naming, tools: tools).first, "Season job")
+            try MKVCommandBuilder.prepare(job)
+            let result = try await ProcessRunner.run(executable: job.executable, arguments: job.arguments)
+            #expect(result.exitCode <= 1, result.output)
+            try MKVCommandBuilder.publish(job)
+            try FileManager.default.removeItem(at: job.stagingDirectory)
+            let actual = try await ToolLocator.identify(job.output, tools: tools)
+            #expect(actual.tracks.filter(\.forced).map(\.name) == [replacement ? "Русские надписи" : "Embedded signs"])
+            #expect(actual.tracks.contains { $0.name == "Embedded signs" })
+            #expect(actual.tracks.contains { $0.name == "Embedded captions" && !$0.forced })
+            #expect(actual.tracks.contains { $0.name == "Русские субтитры" && !$0.forced })
+            #expect(actual.tracks.filter { $0.kind == .audio }.count == 2)
+            #expect(actual.tracks.filter { $0.kind == .audio && $0.defaultTrack }.map(\.name) == ["Русская озвучка"])
+            #expect(actual.tracks.filter { $0.kind == .audio }.allSatisfy { !$0.forced })
+        }
+        #expect(try [source, audio, full, signs].map { try Data(contentsOf: $0) } == before)
+    }
 }

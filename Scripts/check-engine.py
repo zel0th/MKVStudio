@@ -76,7 +76,8 @@ func expectCancellation<T>(_ action: () async throws -> T) async throws {
         try season.episodeKeys(); print("PASS season episode identification and ambiguity rejection")
         try await season.mappingAndCollisions(); print("PASS season mapping, atomic queue, collision and source-change checks")
         try await season.threeEpisodes(); print("PASS three real season episodes, RU flags, encoded streams, attachments and rollback")
-        print("40 integration checks passed")
+        try await season.embeddedForcedSubtitlePolicy(); print("PASS existing forced subtitles without replacement; exclusive new signs with replacement")
+        print("41 integration checks passed")
     }
 }
 '''
