@@ -15,7 +15,9 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: xcode-27
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 45
     steps:
       - name: Require hosted Apple Silicon and the existing build prerequisites
