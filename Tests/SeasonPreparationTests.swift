@@ -167,7 +167,7 @@ struct SeasonPreparationTests {
         let seasonOne = try SeasonPreparation.match(sourceFiles(fixture, season: 1), season: 1)
         let specialPreview = try SeasonPreparation.titlePreview(film: film, response: specialResponse, season: 1, episodes: seasonOne)
         #expect(specialPreview.film.id == 42 && specialPreview.season == 1)
-        let second = try #require(specialPreview.rows.first(where: { $0.id.season == 1 && $0.id.episode == 2 }))
+        let second = try #require(specialPreview.rows.first(where: { $0.id.season == 1 && $0.id.episode == 2 }), "Expected S01E02 in the season title preview")
         #expect(second.id.label == "S01E02" && second.english == "Second" && second.russian == nil && second.issue != nil)
         for onlyEmpty in [true, false] {
             let confirmed = try SeasonPreparation.applyPreview(specialPreview, to: seasonOne, onlyEmpty: onlyEmpty)
