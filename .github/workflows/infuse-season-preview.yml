@@ -1,10 +1,11 @@
 name: Infuse season native preview
 
-# An exact development branch only; never a generic push, PR, or release workflow.
+# Exact development branches only; never a generic push, PR, or release workflow.
 on:
   push:
     branches:
       - codex/infuse-season-preparation
+      - codex/infuse-season-next-0.6.2
 
 permissions:
   contents: read

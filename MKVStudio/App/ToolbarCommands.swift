@@ -13,7 +13,7 @@ struct ToolbarCommands: Commands {
         CommandMenu("Сборка") {
             Button("Собрать MKV") { state.enqueue(start: true) }.keyboardShortcut(.return, modifiers: .command).disabled(!state.canMux)
             Button("Добавить в очередь") { state.enqueue(start: false) }.disabled(!state.canMux)
-            Button("Подготовить сезон для Infuse…") { state.seasonPreparationPresented = true }.disabled(state.tools == nil)
+            Button("Подготовить сезон для Infuse…") { state.seasonPreparationPresented = true }.keyboardShortcut("p", modifiers: [.command, .shift]).disabled(state.tools == nil)
             Divider()
             Button("Запустить очередь", action: state.startQueue).disabled(state.queueRunning || state.waitingCount == 0)
             Button("Остановить очередь", action: state.stopQueue).disabled(!state.queueRunning)

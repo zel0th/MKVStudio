@@ -21,11 +21,11 @@ struct SeasonPreparationTests {
         #expect(throws: (any Error).self) { _ = try key("Series 2024 [1080p]") }
     }
 
-    private func sourceFiles(_ fixture: Fixture) throws -> [SeasonRole: [MediaFileItem]] {
+    private func sourceFiles(_ fixture: Fixture, season: Int = 2) throws -> [SeasonRole: [MediaFileItem]] {
         var found: [SeasonRole: [MediaFileItem]] = [:]
         for role in SeasonRole.allCases {
             for episode in 1...3 {
-                let file = fixture.directory.appendingPathComponent("\(role.rawValue) S02E0\(episode).mkv")
+                let file = fixture.directory.appendingPathComponent("\(role.rawValue) S0\(season)E0\(episode).mkv")
                 try Data([UInt8(episode), 0, 1]).write(to: file)
                 let track = TrackRow(sourceID: 0, kind: role.trackKind, codec: "Fake", codecID: "fake", language: role == .video ? "ja" : "ru", name: "", defaultTrack: true, forced: true, details: "")
                 found[role, default: []].append(MediaFileItem(url: file, container: "Matroska", durationSeconds: 1, size: 3, title: "", tracks: [track], attachments: [], chapterCount: 0))
@@ -113,6 +113,97 @@ struct SeasonPreparationTests {
         #expect(!FileManager.default.fileExists(atPath: jobs[0].stagingDirectory.path))
     }
 
+    @Test("Provider names are explicit, season-scoped and previewed; profiles enforce only selected requirements")
+    func metadataAndProfiles() async throws {
+        let fixture = try Fixture(); defer { fixture.remove() }
+        let inputs = try sourceFiles(fixture)
+        let seasonJSON = #"{"total":2,"items":[{"number":1,"episodes":[{"seasonNumber":1,"episodeNumber":1,"nameEn":"Wrong","nameRu":"Другой"}]},{"number":2,"episodes":[{"seasonNumber":2,"episodeNumber":1,"nameEn":"Chapter: One?","nameRu":"Глава: один?"},{"seasonNumber":2,"episodeNumber":2,"nameEn":null,"nameRu":"Второй"},{"seasonNumber":2,"episodeNumber":3,"nameEn":"Duplicate A","nameRu":"Дубль"},{"seasonNumber":2,"episodeNumber":3,"nameEn":"Duplicate B","nameRu":"Дубль"},{"seasonNumber":2,"episodeNumber":4,"nameEn":"Extra","nameRu":"Четвёртый"}]}]}"#
+        let recorder = RequestRecorder()
+        let client = KinopoiskClient(key: "fixture-key", transport: { request, limit, poster in
+            await recorder.add(request)
+            guard request.url?.path == "/api/v2.2/films/42/seasons", !poster, limit == 2 * 1024 * 1024 else { return HTTPPayload(status: 400, data: Data()) }
+            return HTTPPayload(status: 200, data: Data(seasonJSON.utf8))
+        })
+        let result = try await client.seasons(42)
+        let requests = await recorder.requests
+        #expect(requests.count == 1 && requests[0].url?.host == KinopoiskClient.apiHost)
+        #expect(requests[0].value(forHTTPHeaderField: "X-API-KEY") == "fixture-key")
+        let film = try JSONDecoder().decode(KinopoiskFilm.self, from: Data(#"{"kinopoiskId":42,"type":"TV_SERIES","nameRu":"Сериал","nameOriginal":"Original not necessarily English","year":2024}"#.utf8))
+        var episodes = try SeasonPreparation.match(inputs, season: 2)
+        episodes[0].russianTitle = "Моё название"
+        let preview = try SeasonPreparation.titlePreview(film: film, response: result, season: 2, episodes: episodes)
+        #expect(preview.rows.count == 3 && preview.missingLocal == [4])
+        #expect(preview.rows[0].english == "Chapter: One?" && preview.rows[1].english == nil && preview.rows[1].russian == "Второй")
+        #expect(preview.rows[2].english == nil && preview.rows[2].russian == nil && preview.rows[2].issue != nil)
+        let imported = try SeasonPreparation.applyPreview(preview, to: episodes, onlyEmpty: true)
+        #expect(imported[0].russianTitle == "Моё название" && imported[0].englishTitle == "Chapter: One?")
+        #expect(imported[1].englishTitle.isEmpty && imported[1].russianTitle == "Второй" && imported[2].englishTitle.isEmpty)
+        let replaced = try SeasonPreparation.applyPreview(preview, to: episodes, onlyEmpty: false)
+        #expect(replaced[0].russianTitle == "Глава: один?")
+        #expect(throws: (any Error).self) { _ = try SeasonPreparation.applyPreview(preview, to: Array(episodes.dropFirst()), onlyEmpty: false) }
+        var naming = SeasonNaming(englishSeries: "Series", outputDirectory: fixture.directory)
+        SeasonPreparation.applySeriesTitles(preview, to: &naming, onlyEmpty: false)
+        #expect(naming.englishSeries == "Series" && naming.russianSeries == "Сериал" && naming.year == "2024", "Original title is not assumed to be English")
+        let project = try SeasonPreparation.project(for: replaced[0], naming: naming)
+        #expect(project.title.contains("Chapter: One?") && !MKVCommandBuilder.destination(project).lastPathComponent.contains(":"))
+        naming.profile = .strict
+        var noSidecars = try SeasonPreparation.match([.video: inputs[.video]!], season: 2)[0]
+        noSidecars.englishTitle = "First"; noSidecars.russianTitle = "Первый"
+        #expect(throws: (any Error).self) { _ = try SeasonPreparation.project(for: noSidecars, naming: naming) }
+        let strictProject = try SeasonPreparation.project(for: replaced[0], naming: naming)
+        #expect(strictProject.files[1].tracks[0].defaultTrack)
+        naming.profile = .original
+        let originalProject = try SeasonPreparation.project(for: replaced[0], naming: naming)
+        #expect(!originalProject.files[1].tracks[0].defaultTrack)
+        let domain = "MKVStudio.fixture.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        defer { defaults.removePersistentDomain(forName: domain) }
+        SeasonProfile.strict.save(to: defaults)
+        #expect(SeasonProfile.saved(in: defaults) == .strict)
+        #expect(naming.englishSeries == "Series" && naming.outputDirectory == fixture.directory)
+        // The confirmed series and exact S01E02 must not borrow a Russian title from S00E02.
+        let specialJSON = #"{"total":2,"items":[{"number":0,"episodes":[{"seasonNumber":0,"episodeNumber":2,"nameEn":"Special","nameRu":"Спецвыпуск"}]},{"number":1,"episodes":[{"seasonNumber":1,"episodeNumber":1,"nameEn":"Pilot","nameRu":"Начало"},{"seasonNumber":1,"episodeNumber":2,"nameEn":"Second","nameRu":null},{"seasonNumber":0,"episodeNumber":2,"nameEn":"Misfiled special","nameRu":"Ошибочный спецвыпуск"},{"seasonNumber":1,"episodeNumber":3,"nameEn":"Third","nameRu":"Третий"}]}]}"#
+        let specialResponse = try JSONDecoder().decode(KinopoiskSeasonResponse.self, from: Data(specialJSON.utf8))
+        let seasonOne = try SeasonPreparation.match(sourceFiles(fixture, season: 1), season: 1)
+        let specialPreview = try SeasonPreparation.titlePreview(film: film, response: specialResponse, season: 1, episodes: seasonOne)
+        #expect(specialPreview.film.id == 42 && specialPreview.season == 1)
+        let second = try #require(specialPreview.rows.first(where: { $0.id.season == 1 && $0.id.episode == 2 }))
+        #expect(second.id.label == "S01E02" && second.english == "Second" && second.russian == nil && second.issue != nil)
+        for onlyEmpty in [true, false] {
+            let confirmed = try SeasonPreparation.applyPreview(specialPreview, to: seasonOne, onlyEmpty: onlyEmpty)
+            #expect(confirmed[1].id == second.id && confirmed[1].englishTitle == "Second" && confirmed[1].russianTitle.isEmpty)
+            #expect(throws: (any Error).self) { _ = try SeasonPreparation.project(for: confirmed[1], naming: naming) }
+        }
+        #expect(throws: (any Error).self) { _ = try SeasonPreparation.applyPreview(specialPreview, to: episodes, onlyEmpty: false) }
+        let bytes = fixture.directory.appendingPathComponent("digest.fixture")
+        try Data("abc".utf8).write(to: bytes)
+        let digest = try await SeasonFileDigest.calculate(bytes)
+        #expect(digest.bytes == 3 && digest.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        let token = ProcessToken(); token.cancel()
+        var cancelled = false
+        do { _ = try await SeasonFileDigest.calculate(bytes, token: token) } catch is CancellationError { cancelled = true }
+        #expect(cancelled)
+    }
+
+    @Test("Release lookup is explicit and read-only; version comparison is numeric")
+    func readOnlyUpdates() async throws {
+        let recorder = RequestRecorder()
+        let result = try await StudioUpdateCheck.check(current: "0.6.2", transport: { request, limit, poster in
+            await recorder.add(request)
+            guard request.url?.absoluteString == "https://api.github.com/repos/zel0th/MKVStudio/releases/latest", limit == 1_048_576, !poster else { return HTTPPayload(status: 400, data: Data()) }
+            return HTTPPayload(status: 200, data: Data(#"{"tag_name":"v0.6.10","draft":false,"prerelease":false,"html_url":"https://invalid.invalid/never-used"}"#.utf8))
+        })
+        #expect(result == .newer("0.6.10"))
+        let requests = await recorder.requests
+        #expect(requests.count == 1 && requests[0].value(forHTTPHeaderField: "X-API-KEY") == nil)
+        #expect(StudioUpdateCheck.version("v1.2.3-beta") == nil)
+        #expect(StudioUpdateCheck.version("1..3") == nil)
+        let earlier = try await StudioUpdateCheck.check(current: "0.6.2", transport: { _, _, _ in
+            HTTPPayload(status: 200, data: Data(#"{"tag_name":"v0.6.1","draft":false,"prerelease":false}"#.utf8))
+        })
+        #expect(earlier == .current("0.6.1"))
+    }
+
     @Test("Three real episodes: explicit mapping, flags, identical encoded video and audio, attachments and queue rollback")
     func threeEpisodes() async throws {
         let fixture = try Fixture(); defer { fixture.remove() }
@@ -192,6 +283,21 @@ struct SeasonPreparationTests {
             }
         }
         for (url, data) in before { #expect(try Data(contentsOf: url) == data) }
+
+        let batch = try #require(jobs[0].seasonAudit?.batchID, "Batch expectation saved")
+        #expect(state.jobs.allSatisfy { $0.seasonAudit?.batchID == batch && $0.seasonOutputDigest != nil })
+        let persisted = try JSONDecoder().decode([QueueJob].self, from: JSONEncoder().encode(state.jobs))
+        let audit = try await SeasonOutputAudit.verify(batch: batch, jobs: persisted, tools: tools)
+        #expect(audit.expectedCount == 3 && audit.batchProblems.isEmpty && audit.rows.allSatisfy { $0.problems.isEmpty }, audit.text)
+        let incomplete = try await SeasonOutputAudit.verify(batch: batch, jobs: Array(persisted.dropLast()), tools: tools)
+        #expect(!incomplete.verified && !incomplete.batchProblems.isEmpty)
+        let outputBefore = try Data(contentsOf: jobs[0].output)
+        var changedOutput = outputBefore; changedOutput.append(0x00)
+        try changedOutput.write(to: jobs[0].output)
+        let altered = try await SeasonOutputAudit.verify(batch: batch, jobs: persisted, tools: tools)
+        #expect(!altered.verified && altered.rows.first?.problems.isEmpty == false)
+        #expect(try Data(contentsOf: jobs[0].output) == changedOutput, "Audit never edits the output")
+        try outputBefore.write(to: jobs[0].output)
 
         // A later output collision must not alter the occupied destination or a
         // previously completed episode, and must remove only its staging data.

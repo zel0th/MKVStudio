@@ -28,6 +28,8 @@ struct QueueJob: Identifiable, Codable, Sendable {
     var tagOptions: TagJobOptions?
     // Optional for compatibility with existing persisted single-file jobs.
     var seasonSourceStamps: [SeasonSourceStamp]?
+    var seasonAudit: SeasonAuditExpectation?
+    var seasonOutputDigest: SeasonFileDigest?
 
     func relocatingBundledTools(to bundleURL: URL = Bundle.main.bundleURL) -> Self {
         var job = self

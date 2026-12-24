@@ -67,8 +67,48 @@ struct SeasonNaming: Sendable {
     var russianSeries = ""
     var year = ""
     var russianAudioDefault = true
+    var requireRussianAudio = false
+    var requireSigns = false
     var outputDirectory: URL?
     var poster: URL?
+}
+
+// Profiles contain only processing choices, never file paths, titles, API keys or media.
+struct SeasonProfile: Codable, Equatable, Sendable {
+    var russianAudioDefault = true
+    var requireRussianAudio = false
+    var requireSigns = false
+    static let preferred = Self()
+    static let original = Self(russianAudioDefault: false)
+    static let strict = Self(requireRussianAudio: true, requireSigns: true)
+    static let defaultsKey = "MKVStudio.season.profile.v1"
+    static func saved(in defaults: UserDefaults) -> Self? {
+        defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode(Self.self, from: $0) }
+    }
+    func save(to defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.defaultsKey) }
+    }
+}
+extension SeasonNaming {
+    var profile: SeasonProfile {
+        get { SeasonProfile(russianAudioDefault: russianAudioDefault, requireRussianAudio: requireRussianAudio, requireSigns: requireSigns) }
+        set { russianAudioDefault = newValue.russianAudioDefault; requireRussianAudio = newValue.requireRussianAudio; requireSigns = newValue.requireSigns }
+    }
+}
+
+struct SeasonTitlePreview: Sendable {
+    struct Row: Identifiable, Sendable {
+        let id: SeasonEpisodeKey
+        let english: String?
+        let russian: String?
+        let issue: String?
+    }
+    let film: KinopoiskFilm
+    let season: Int
+    let englishSeries: String?
+    let russianSeries: String?
+    let rows: [Row]
+    let missingLocal: [Int]
 }
 
 enum SeasonPreparation {
@@ -182,6 +222,53 @@ enum SeasonPreparation {
         }
     }
 
+    static func titlePreview(film: KinopoiskFilm, response: KinopoiskSeasonResponse, season: Int,
+                             episodes: [SeasonEpisode]) throws -> SeasonTitlePreview {
+        guard film.isSeries, (0...99).contains(season), episodes.allSatisfy({ $0.id.season == season }) else {
+            throw StudioError.message("Выберите сериал и корректный номер сезона.")
+        }
+        let candidates = response.items.filter { $0.number == season }
+        guard candidates.count == 1, let found = candidates.first else {
+            throw StudioError.message(candidates.isEmpty ? "В каталоге нет выбранного сезона." : "В каталоге несколько записей выбранного сезона. Автоматический импорт остановлен.")
+        }
+        // Group rather than overwrite duplicate episode numbers. Import only exact and unambiguous matches.
+        let grouped = Dictionary(grouping: found.episodes.filter { $0.seasonNumber == season && (0...999).contains($0.episodeNumber) }, by: \.episodeNumber)
+        let local = Set(episodes.map(\.id.episode))
+        let rows = episodes.map { episode -> SeasonTitlePreview.Row in
+            guard let matches = grouped[episode.id.episode], matches.count == 1, let record = matches.first else {
+                return .init(id: episode.id, english: nil, russian: nil, issue: grouped[episode.id.episode] == nil ? "Нет эпизода в каталоге" : "Несколько записей эпизода")
+            }
+            let english = usableImportedName(record.nameEn)
+            let russian = usableImportedName(record.nameRu)
+            let issue = [english == nil ? "Нет пригодного EN" : nil, russian == nil ? "Нет пригодного RU" : nil].compactMap { $0 }.joined(separator: "; ")
+            return .init(id: episode.id, english: english, russian: russian, issue: issue.isEmpty ? nil : issue)
+        }
+        return SeasonTitlePreview(film: film, season: season, englishSeries: usableImportedName(film.nameEn),
+                                 russianSeries: usableImportedName(film.nameRu), rows: rows, missingLocal: Set(grouped.keys).subtracting(local).sorted())
+    }
+
+    private static func usableImportedName(_ raw: String?) -> String? {
+        guard let raw, raw.utf8.count <= 512, let name = try? validName(raw, field: "Название"),
+              (try? safeFilenameComponent(name, field: "Название")) != nil else { return nil }
+        return name
+    }
+
+    static func applyPreview(_ preview: SeasonTitlePreview, to episodes: [SeasonEpisode], onlyEmpty: Bool) throws -> [SeasonEpisode] {
+        guard episodes.map(\.id) == preview.rows.map(\.id) else { throw StudioError.message("Состав материала изменился; повторите поиск названий.") }
+        return zip(episodes, preview.rows).map { episode, row in
+            var value = episode
+            if let english = row.english, !onlyEmpty || value.englishTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value.englishTitle = english }
+            if let russian = row.russian, !onlyEmpty || value.russianTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value.russianTitle = russian }
+            return value
+        }
+    }
+
+    static func applySeriesTitles(_ preview: SeasonTitlePreview, to naming: inout SeasonNaming, onlyEmpty: Bool) {
+        if let name = preview.englishSeries, !onlyEmpty || naming.englishSeries.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { naming.englishSeries = name }
+        if let name = preview.russianSeries, !onlyEmpty || naming.russianSeries.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { naming.russianSeries = name }
+        if let year = preview.film.year, (1000...9999).contains(year), !onlyEmpty || naming.year.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { naming.year = String(year) }
+    }
+
     static func applyTitles(_ text: String, to episodes: [SeasonEpisode]) throws -> [SeasonEpisode] {
         var updated = episodes
         var seen = Set<Int>()
@@ -200,10 +287,10 @@ enum SeasonPreparation {
 
     private static func validName(_ raw: String, field: String) throws -> String {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prohibited = CharacterSet(charactersIn: "/:\\").union(.controlCharacters)
+        let prohibited = CharacterSet(charactersIn: "/\\").union(.controlCharacters)
         guard !value.isEmpty, value != ".", value != "..",
               value.rangeOfCharacter(from: prohibited) == nil else {
-            throw StudioError.message("\(field): введите название без двоеточия, прямой или обратной косой черты и управляющих символов.")
+            throw StudioError.message("\(field): введите название без прямой или обратной косой черты и управляющих символов.")
         }
         // Keep hidden Unix files and misleading path-like input out of generated names.
         guard !value.hasPrefix(".") else { throw StudioError.message("\(field): название не должно начинаться с точки.") }
@@ -219,7 +306,7 @@ enum SeasonPreparation {
         // Removing Windows/SMB-incompatible punctuation here does not change the
         // displayed or Matroska title. Revalidate so punctuation-only names fail
         // instead of turning into an empty or hidden/path-like filename component.
-        let forbidden = CharacterSet(charactersIn: "?*<>|\"")
+        let forbidden = CharacterSet(charactersIn: ":?*<>|\"")
         let sanitized = raw.components(separatedBy: forbidden).joined()
         return try validName(sanitized, field: field)
     }
@@ -285,9 +372,20 @@ enum SeasonPreparation {
         }
     }
 
+    private static func isRussian(_ value: String) -> Bool {
+        let base = value.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init)
+        return base == "ru" || base == "rus"
+    }
+
     static func project(for episode: SeasonEpisode, naming: SeasonNaming) throws -> StudioProject {
         guard let directory = naming.outputDirectory else { throw StudioError.message("Выберите папку для новых файлов.") }
         var base = episode.video
+        if naming.requireRussianAudio && episode.sidecars[.russianAudio] == nil && !base.tracks.contains(where: { $0.kind == .audio && Self.isRussian($0.language) }) {
+            throw StudioError.message("\(episode.id.label): профиль требует русскую озвучку.")
+        }
+        if naming.requireSigns && episode.sidecars[.signs] == nil && !base.tracks.contains(where: { $0.kind == .subtitles && $0.forced && Self.isRussian($0.language) }) {
+            throw StudioError.message("\(episode.id.label): профиль требует русские принудительные субтитры или новые надписи.")
+        }
         let hasDefaultRussian = naming.russianAudioDefault && episode.sidecars[.russianAudio] != nil
         let hasReplacementSigns = episode.sidecars[.signs] != nil
         // Keep existing subtitle forced flags unless the user explicitly selects
@@ -342,6 +440,7 @@ enum SeasonPreparation {
         var destinations = Set(existingNames.map(collisionKey))
         var jobs: [QueueJob] = []
         var keys = Set<SeasonEpisodeKey>()
+        let batch = UUID()
         for episode in episodes {
             guard keys.insert(episode.id).inserted else { throw StudioError.message("Дублируется \(episode.id.label).") }
             let project = try project(for: episode, naming: naming)
@@ -355,6 +454,7 @@ enum SeasonPreparation {
             var stamps = episode.sourceStamps
             if let poster = naming.poster { stamps.append(try SeasonSourceStamp.capture(poster)) }
             job.seasonSourceStamps = stamps
+            job.seasonAudit = SeasonAuditExpectation(batchID: batch, total: episodes.count, label: episode.id.label, project: project)
             jobs.append(job)
         }
         return jobs

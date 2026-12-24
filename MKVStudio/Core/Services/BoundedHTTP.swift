@@ -69,3 +69,37 @@ final class BoundedHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         completionHandler(safe)
     }
 }
+
+
+/// Explicit, read-only release lookup. Never install an archive or trust an arbitrary URL.
+enum StudioUpdateCheck {
+    enum Result: Sendable, Equatable { case current(String), newer(String) }
+    struct Release: Decodable, Sendable {
+        let tag_name: String
+        let draft: Bool
+        let prerelease: Bool
+    }
+    static func version(_ raw: String) -> [Int]? {
+        let value = raw.hasPrefix("v") ? String(raw.dropFirst()) : raw
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return nil }
+        let numbers = parts.compactMap { Int($0) }
+        return numbers.count == 3 ? numbers : nil
+    }
+    static func check(current: String, transport: KinopoiskTransport = { request, limit, poster in
+        try await BoundedHTTP.load(request, limit: limit, poster: poster)
+    }) async throws -> Result {
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/zel0th/MKVStudio/releases/latest")!)
+        request.timeoutInterval = 20
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("MKVStudio-update-check", forHTTPHeaderField: "User-Agent")
+        let response = try await transport(request, 1_048_576, false)
+        guard response.status == 200 else { throw StudioError.message("Не удалось проверить выпуски (HTTP \(response.status)).") }
+        let release = try JSONDecoder().decode(Release.self, from: response.data)
+        guard !release.draft, !release.prerelease, let installed = version(current), let latest = version(release.tag_name) else {
+            throw StudioError.message("Не удалось сравнить версии. Откройте страницу выпусков для проверки.")
+        }
+        let normalized = latest.map(String.init).joined(separator: ".")
+        return installed.lexicographicallyPrecedes(latest) ? .newer(normalized) : .current(normalized)
+    }
+}

@@ -24,6 +24,21 @@ struct KinopoiskFilm: Decodable, Identifiable, Sendable {
     var scope: Int { isSeries ? 70 : 50 }
 }
 struct KinopoiskPage: Decodable, Sendable { let totalPages: Int; let items: [KinopoiskFilm] }
+// The provider explicitly distinguishes English and Russian names; never
+// substitute a possibly non-English original title or synthesize translations.
+struct KinopoiskSeasonResponse: Decodable, Sendable {
+    let items: [Season]
+    struct Season: Decodable, Sendable {
+        let number: Int
+        let episodes: [Episode]
+    }
+    struct Episode: Decodable, Sendable {
+        let seasonNumber: Int
+        let episodeNumber: Int
+        let nameEn: String?
+        let nameRu: String?
+    }
+}
 struct KinopoiskPerson: Decodable, Sendable { let nameRu: String?; let professionKey: String }
 struct KinopoiskDetails: Sendable {
     let film: KinopoiskFilm
@@ -88,6 +103,10 @@ struct KinopoiskClient: Sendable {
     func film(_ id: Int) async throws -> KinopoiskFilm {
         guard (1...15_000_000).contains(id) else { throw StudioError.message("Некорректный ID фильма.") }
         return try await json("/api/v2.2/films/\(id)")
+    }
+    func seasons(_ id: Int) async throws -> KinopoiskSeasonResponse {
+        guard (1...15_000_000).contains(id) else { throw StudioError.message("Некорректный ID сериала.") }
+        return try await json("/api/v2.2/films/\(id)/seasons")
     }
     func details(_ id: Int) async throws -> KinopoiskDetails {
         let film = try await film(id)

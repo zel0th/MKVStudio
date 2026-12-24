@@ -22,6 +22,9 @@ struct MKVStudioApp: App {
 
 struct StudioSettings: View {
     @Bindable var state: AppState
+    @State private var updateMessage: String?
+    @State private var checkingUpdate = false
+    @State private var updateTask: Task<Void, Never>?
     var body: some View {
         TabView {
             general.tabItem { Label("Основные", systemImage: "gearshape") }
@@ -67,13 +70,34 @@ struct StudioSettings: View {
               }.padding(12)
             }
             HStack {
-                Text("MKVStudio \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.1")").foregroundStyle(.secondary)
+                Text("MKVStudio \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.2")").foregroundStyle(.secondary)
                 Spacer()
+                Button("Проверить обновления", action: checkUpdate).disabled(checkingUpdate)
+                Link("Выпуски на GitHub", destination: URL(string: "https://github.com/zel0th/MKVStudio/releases")!)
                 Link("Документация mkvmerge", destination: URL(string: "https://man.archlinux.org/man/mkvmerge.1.en")!)
             }
+            if checkingUpdate { HStack { ProgressView().controlSize(.small); Text("Проверяем стабильные выпуски…") } }
+            if let updateMessage { Text(updateMessage).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             Spacer(minLength: 0)
         }
         .padding(20)
+        .onDisappear { updateTask?.cancel() }
+    }
+    private func checkUpdate() {
+        guard !checkingUpdate else { return }
+        checkingUpdate = true; updateMessage = nil
+        let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.2"
+        updateTask = Task {
+            defer { checkingUpdate = false; updateTask = nil }
+            do {
+                let result = try await StudioUpdateCheck.check(current: current)
+                try Task.checkCancellation()
+                switch result {
+                case .current(let version): updateMessage = "Установленная версия не старее стабильного выпуска \(version)."
+                case .newer(let version): updateMessage = "Доступен стабильный выпуск \(version). Проверьте его на GitHub; приложение ничего не скачивает и не устанавливает."
+                }
+            } catch is CancellationError {} catch { updateMessage = error.localizedDescription }
+        }
     }
 }
 

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct AttachmentsView: View {
@@ -106,6 +107,8 @@ struct InformationView: View {
 
 struct QueueView: View {
     @Bindable var state: AppState
+    @State private var auditPresented = false
+    @State private var auditBatch: UUID?
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -114,6 +117,11 @@ struct QueueView: View {
                     Text(state.queueRunning ? "Обработка файлов…" : "Каждое задание хранит свои настройки.").foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button("Проверить сезон перед NAS…") {
+                    auditBatch = state.selectedJob?.seasonAudit?.batchID
+                    auditPresented = auditBatch != nil
+                }.disabled(state.queueRunning || state.tools == nil || state.selectedJob?.seasonAudit == nil)
+                    .help("Выберите задание нужного сезона. Проверка не изменяет и не переносит файлы.")
                 if state.queueRunning {
                     Button("Остановить", action: state.stopQueue)
                 } else {
@@ -162,11 +170,50 @@ struct QueueView: View {
                 .help("Убрать завершённые задания из списка. Файлы результатов сохраняются.")
             }.padding(16).background(.bar)
         }
+        .sheet(isPresented: $auditPresented) {
+            if let batch = auditBatch, let tools = state.tools {
+                SeasonAuditView(batch: batch, jobs: state.jobs, tools: tools)
+            }
+        }
     }
     private func icon(_ state: QueueJobState) -> String {
         switch state { case .waiting: "clock"; case .running: "arrow.triangle.2.circlepath"; case .finished: "checkmark.circle.fill"; case .warning: "exclamationmark.triangle.fill"; case .failed: "xmark.circle.fill"; case .cancelled: "minus.circle" }
     }
     private func color(_ state: QueueJobState) -> Color {
         switch state { case .finished: .green; case .warning: .orange; case .failed: .red; case .running: .blue; default: .secondary }
+    }
+}
+
+
+private struct SeasonAuditView: View {
+    let batch: UUID
+    let jobs: [QueueJob]
+    let tools: ValidatedTools
+    @Environment(\.dismiss) private var dismiss
+    @State private var report: SeasonAuditReport?
+    @State private var error: String?
+    @State private var working = true
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Проверка сезона перед переносом на NAS").font(.title2.weight(.semibold))
+            Text("Проверяются выбранные при сборке эпизоды, структура MKV и SHA-256 всех байтов. Файлы не изменяются; это не проверка воспроизведения или полноты всего сериала.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if working { HStack { ProgressView(); Text("Проверяем файлы последовательно. Большие MKV требуют времени.") } }
+            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+            if let report {
+                Text(report.summary).font(.headline).foregroundStyle(report.verified ? Color.green : Color.orange)
+                ScrollView { Text(report.text).font(.system(.body, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                Button("Скопировать отчёт") {
+                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(report.text, forType: .string)
+                }
+            }
+            Spacer()
+            HStack { Spacer(); Button(working ? "Отмена" : "Закрыть") { dismiss() }.keyboardShortcut(.cancelAction) }
+        }.padding(20).frame(minWidth: 620, minHeight: 330)
+        .task {
+            defer { working = false }
+            do { report = try await SeasonOutputAudit.verify(batch: batch, jobs: jobs, tools: tools) }
+            catch is CancellationError {} catch { self.error = error.localizedDescription }
+        }
     }
 }

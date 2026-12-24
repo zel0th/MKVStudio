@@ -14,6 +14,15 @@ struct SeasonPreparationView: View {
     @State private var busy = false
     @State private var message: String?
     @State private var scanTask: Task<Void, Never>?
+    @State private var showMetadata = false
+    @State private var metadataQuery = ""
+    @State private var metadataCandidates: [KinopoiskFilm] = []
+    @State private var metadataPreview: SeasonTitlePreview?
+    @State private var metadataOnlyEmpty = true
+    @State private var metadataMessage: String?
+    @State private var metadataBusy = false
+    @State private var metadataTask: Task<Void, Never>?
+    @State private var metadataRequest = UUID()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -40,9 +49,23 @@ struct SeasonPreparationView: View {
                         TextField("Сериал — на английском", text: $naming.englishSeries)
                         TextField("Сериал — на русском", text: $naming.russianSeries)
                         TextField("Год (необязательно)", text: $naming.year)
-                        Text("В имена файлов не попадают символы ? * < > | и двойные кавычки; внутри MKV оригинальное название сохраняется.")
+                        Text("В имена файлов не попадают символы : ? * < > | и двойные кавычки; внутри MKV оригинальное название сохраняется.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Menu("Профили обработки") {
+                                Button("Русская озвучка при наличии") { naming.profile = .preferred }
+                                Button("Сохранить основное аудио исходника") { naming.profile = .original }
+                                Button("Требовать русское аудио и надписи") { naming.profile = .strict }
+                                Divider()
+                                Button("Загрузить мой профиль") { if let profile = SeasonProfile.saved(in: state.defaults) { naming.profile = profile } }
+                                    .disabled(SeasonProfile.saved(in: state.defaults) == nil)
+                                Button("Сохранить мой профиль") { naming.profile.save(to: state.defaults); message = nil }
+                            }
+                            Spacer()
+                        }
                         Toggle("Сделать добавленную русскую озвучку основной", isOn: $naming.russianAudioDefault)
+                        Toggle("Требовать русскую озвучку", isOn: $naming.requireRussianAudio)
+                        Toggle("Требовать русские надписи", isOn: $naming.requireSigns)
                         HStack {
                             Text(naming.outputDirectory?.path ?? "Папка для новых MKV не выбрана").lineLimit(1).truncationMode(.middle).help(naming.outputDirectory?.path ?? "")
                             Spacer()
@@ -59,11 +82,17 @@ struct SeasonPreparationView: View {
                     }.padding(8)
                 }
             }
-            .disabled(busy)
+            .disabled(busy || metadataBusy)
             HStack {
                 Text("Предпросмотр: \(episodes.count) эпизодов").font(.headline)
                 Spacer()
-                Button("Вставить названия списком…") { showPaste = true }.disabled(episodes.isEmpty || busy)
+                Button("Найти названия эпизодов…") {
+                    if metadataQuery.isEmpty { metadataQuery = naming.russianSeries.isEmpty ? naming.englishSeries : naming.russianSeries }
+                    metadataCandidates = []; metadataPreview = nil; metadataMessage = nil; showMetadata = true
+                }
+                .disabled(episodes.isEmpty || busy)
+                .popover(isPresented: $showMetadata) { metadataPanel }
+                Button("Вставить названия списком…") { showPaste = true }.disabled(episodes.isEmpty || busy || metadataBusy)
                     .popover(isPresented: $showPaste) { pastePanel }
             }
             ScrollView {
@@ -99,11 +128,12 @@ struct SeasonPreparationView: View {
                 }
             }
             .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .disabled(metadataBusy)
             if let message { Text(message).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
             Text("При ошибке или отмене удаляются только временные данные текущего эпизода. Уже готовые файлы других эпизодов сохраняются; перезаписи нет.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
-                Button("Закрыть") { scanTask?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Закрыть") { scanTask?.cancel(); cancelMetadata(); dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if state.queueRunning { Text("Сначала дождитесь завершения текущей очереди.").foregroundStyle(.secondary) }
                 Button("В очередь") { enqueue(start: false) }.disabled(cannotSubmit)
@@ -112,7 +142,7 @@ struct SeasonPreparationView: View {
         }
         .padding(20)
         .frame(minWidth: 940, idealWidth: 1020, minHeight: 680, idealHeight: 780)
-        .onDisappear { scanTask?.cancel() }
+        .onDisappear { scanTask?.cancel(); cancelMetadata() }
     }
 
     private func selectionRow(_ role: SeasonRole) -> some View {
@@ -144,8 +174,111 @@ struct SeasonPreparationView: View {
         }.padding().frame(width: 480)
     }
 
-    private var cannotSubmit: Bool { episodes.isEmpty || busy || state.queueRunning || naming.outputDirectory == nil || state.tools == nil }
-    private func invalidate() { episodes = []; message = nil }
+    private var metadataPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Названия эпизодов — Кинопоиск Unofficial API").font(.headline)
+            Text("Выберите сериал (сезон \(season)). Требуется сохранённый ключ в настройках. В сеть отправляются только название или ID, затем ID сериала; ни имена файлов, ни видео не передаются. Переводы не придумываются.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                TextField("Название, ID или ссылка Кинопоиска", text: $metadataQuery)
+                    .onSubmit { if !metadataBusy { searchSeries() } }
+                    .disabled(metadataBusy)
+                Button("Найти", action: searchSeries).buttonStyle(.borderedProminent)
+                    .disabled(metadataBusy || metadataQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if metadataBusy { ProgressView().controlSize(.small); Button("Отмена", action: cancelMetadata) }
+            }
+            if let metadataMessage { Text(metadataMessage).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
+            if let preview = metadataPreview {
+                Text("\(preview.film.title) · ID \(preview.film.id) · сезон \(preview.season)").font(.headline)
+                Text("EN: \(preview.englishSeries ?? "нет пригодного")  |  RU: \(preview.russianSeries ?? "нет пригодного")").font(.caption)
+                if !preview.missingLocal.isEmpty {
+                    Text("В каталоге есть эпизоды, которых нет в выбранных файлах: \(preview.missingLocal.map(String.init).joined(separator: ", ")). Проверьте полноту сезона.")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(preview.rows) { row in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(row.id.label).font(.headline.monospacedDigit())
+                                Text("EN: \(row.english ?? "—")")
+                                Text("RU: \(row.russian ?? "—")")
+                                if let issue = row.issue { Text(issue).font(.caption).foregroundStyle(.orange) }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Divider()
+                        }
+                    }
+                }.frame(maxHeight: 230)
+                Toggle("Заполнять только пустые поля", isOn: $metadataOnlyEmpty)
+                HStack {
+                    Button("Другой сериал") { metadataPreview = nil }
+                    Spacer()
+                    Button("Применить названия") {
+                        do {
+                            episodes = try SeasonPreparation.applyPreview(preview, to: episodes, onlyEmpty: metadataOnlyEmpty)
+                            SeasonPreparation.applySeriesTitles(preview, to: &naming, onlyEmpty: metadataOnlyEmpty)
+                            message = nil; showMetadata = false
+                        } catch { metadataMessage = error.localizedDescription }
+                    }.buttonStyle(.borderedProminent).disabled(metadataBusy)
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(metadataCandidates) { candidate in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(candidate.title).font(.headline)
+                                    Text("\(candidate.year.map(String.init) ?? "—") · ID \(candidate.id) · \(candidate.nameEn ?? candidate.nameOriginal ?? "—")").font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Выбрать") { loadSeason(candidate) }.disabled(metadataBusy)
+                            }
+                            Divider()
+                        }
+                    }
+                }.frame(minHeight: 110, maxHeight: 230)
+            }
+        }.padding().frame(width: 520).onDisappear { cancelMetadata() }
+    }
+
+    private func cancelMetadata() {
+        metadataRequest = UUID(); metadataTask?.cancel(); metadataTask = nil; metadataBusy = false
+    }
+    private func searchSeries() {
+        cancelMetadata()
+        let id = metadataRequest
+        let query = metadataQuery
+        metadataCandidates = []; metadataPreview = nil; metadataMessage = nil; metadataBusy = true
+        metadataTask = Task {
+            defer { if metadataRequest == id { metadataBusy = false; metadataTask = nil } }
+            do {
+                let client = KinopoiskClient(key: try APIKeyStore().read() ?? "")
+                let found = try await client.search(query)
+                try Task.checkCancellation(); guard metadataRequest == id else { return }
+                metadataCandidates = found.items.filter(\.isSeries)
+                if metadataCandidates.isEmpty { metadataMessage = "Сериалы не найдены. Уточните название или введите ID/ссылку." }
+                else if found.totalPages > 1 { metadataMessage = "Показана первая страница. Уточните название или введите ID, если нужного сериала нет." }
+            } catch is CancellationError {} catch { if metadataRequest == id { metadataMessage = error.localizedDescription } }
+        }
+    }
+    private func loadSeason(_ candidate: KinopoiskFilm) {
+        cancelMetadata()
+        let id = metadataRequest
+        let chosenSeason = season, selectedEpisodes = episodes
+        metadataPreview = nil; metadataMessage = nil; metadataBusy = true
+        metadataTask = Task {
+            defer { if metadataRequest == id { metadataBusy = false; metadataTask = nil } }
+            do {
+                let client = KinopoiskClient(key: try APIKeyStore().read() ?? "")
+                let response = try await client.seasons(candidate.id)
+                let preview = try SeasonPreparation.titlePreview(film: candidate, response: response, season: chosenSeason, episodes: selectedEpisodes)
+                try Task.checkCancellation(); guard metadataRequest == id else { return }
+                metadataPreview = preview
+            } catch is CancellationError {} catch { if metadataRequest == id { metadataMessage = error.localizedDescription } }
+        }
+    }
+
+    private var cannotSubmit: Bool { episodes.isEmpty || busy || metadataBusy || state.queueRunning || naming.outputDirectory == nil || state.tools == nil }
+    private func invalidate() { cancelMetadata(); metadataPreview = nil; episodes = []; message = nil }
     private func choose(_ role: SeasonRole) {
         let panel = NSOpenPanel(); panel.allowsMultipleSelection = true
         panel.canChooseFiles = true; panel.canChooseDirectories = false

@@ -220,6 +220,15 @@ struct SessionTests {
         #expect(relaunched.project == StudioProject())
         #expect(relaunched.jobs.map(\.id) == [job.id])
         #expect(relaunched.appearance == "dark")
+        var interrupted = job
+        interrupted.state = .running
+        defaults.set(try JSONEncoder().encode([interrupted]), forKey: "MKVStudio.queue.v1")
+        relaunched.restorePreferencesAndQueue()
+        #expect(relaunched.jobs[0].state == .failed)
+        let savedLog = relaunched.jobs[0].log
+        let nextLaunch = AppState(defaults: defaults)
+        nextLaunch.restorePreferencesAndQueue()
+        #expect(nextLaunch.jobs[0].state == .failed && nextLaunch.jobs[0].log == savedLog)
     }
 
     @Test("Tool dialogs prefer configured and detected executable directories")

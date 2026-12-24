@@ -79,11 +79,13 @@ final class AppState {
         if persistenceEnabled { defaults.removeObject(forKey: "MKVStudio.workspace.v1") }
         appearance = defaults.string(forKey: "appearance") ?? "system"
         if let data = defaults.data(forKey: historyKey), let saved = try? JSONDecoder().decode([QueueJob].self, from: data) {
+            let interrupted = saved.contains { $0.state == .running }
             jobs = saved.map { job in
                 var job = job
-                if job.state == .running { job.state = .failed; job.log += "\nПриложение было закрыто во время выполнения. Временные данные: \(job.stagingDirectory.path)" }
+                if job.state == .running { job.state = .failed; job.log += "\nПриложение было закрыто во время выполнения. Временные данные: \(job.stagingDirectory.path)"; job.log = String(job.log.suffix(100_000)) }
                 return job
             }
+            if interrupted { saveHistory() }
         }
     }
     func detectTools() async {
@@ -274,8 +276,16 @@ final class AppState {
             guard result.exitCode <= 1 else { throw StudioError.message(result.output) }
             let tagWarnings = try await MetadataService.applyTags(job, token: currentToken)
             if currentToken.isCancelled { throw CancellationError() }
+            // The verification baseline is generated from the finished staged file,
+            // not inferred from source names or recomputed after an unrelated edit.
+            var digest: SeasonFileDigest? = nil
+            if job.seasonAudit != nil {
+                updateJob(id) { $0.log += "\nПроверка SHA-256 результата перед сохранением…"; $0.progress = 1 }
+                digest = try await SeasonFileDigest.calculate(job.stagedOutput, token: currentToken)
+            }
+            if currentToken.isCancelled { throw CancellationError() }
             try MKVCommandBuilder.publish(job)
-            updateJob(id) { $0.state = result.exitCode == 1 || !tagWarnings.isEmpty ? .warning : .finished; $0.progress = 1; $0.log = String((result.output + tagWarnings).suffix(100_000)) }
+            updateJob(id) { $0.state = result.exitCode == 1 || !tagWarnings.isEmpty ? .warning : .finished; $0.progress = 1; $0.seasonOutputDigest = digest; $0.log = String((result.output + tagWarnings + (digest.map { "\nSHA-256: \($0.sha256)" } ?? "")).suffix(100_000)) }
             try? FileManager.default.removeItem(at: job.stagingDirectory)
             clearCompletedWorkspace(for: id)
         } catch {
