@@ -69,8 +69,8 @@ extension AppState {
 
 @MainActor @Observable
 final class KinopoiskSearchModel {
-    var query: String
-    var year = ""
+    var query: String { didSet { if query != oldValue { invalidateSearch() } } }
+    var year = "" { didSet { if year != oldValue { invalidateSearch() } } }
     var results: [KinopoiskFilm] = []
     var page = 1
     var totalPages = 1
@@ -83,59 +83,100 @@ final class KinopoiskSearchModel {
     var posterError: String?
     var busy = false
     var applying = false
+    var phase: String?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var requestID = UUID()
+    // client is an explicit injected test/preview override; production searches
+    // always re-read the saved key, rather than caching a stale key for the sheet.
     @ObservationIgnored var client: KinopoiskClient?
+    @ObservationIgnored var clientProvider: @Sendable () async throws -> KinopoiskClient = { try await KinopoiskClient.saved() }
+    @ObservationIgnored private var activeClient: KinopoiskClient?
     init(query: String) { self.query = query }
-    func cancel() { requestID = UUID(); task?.cancel(); task = nil; busy = false; applying = false }
+    func cancel() { requestID = UUID(); task?.cancel(); task = nil; busy = false; applying = false; phase = nil }
+    func stop() {
+        cancel(); error = "Запрос остановлен."
+    }
+    private func invalidateSearch() {
+        cancel()
+        error = nil; posterError = nil; details = nil; baseline = [:]; selection = .init(fields: [])
+        preview = nil; results = []; page = 1; totalPages = 1; searched = false; activeClient = nil
+    }
+    private func finish(_ id: UUID) {
+        guard requestID == id else { return }
+        busy = false; applying = false; phase = nil; task = nil
+    }
+    private func resolveClient() async throws -> KinopoiskClient {
+        if let client { return client }
+        return try await clientProvider()
+    }
     func search(page requested: Int = 1) {
-        cancel(); let id = requestID
-        error = nil; posterError = nil; details = nil; preview = nil; results = []; busy = true; searched = false
+        invalidateSearch(); let id = requestID
         let query = query, year = year
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error = "Введите название, ссылку Кинопоиска или ID фильма."; return
+        }
+        busy = true; phase = "Проверка ключа API…"
         task = Task {
-            defer { if requestID == id { busy = false } }
+            defer { finish(id) }
             do {
-                let client = try self.client ?? KinopoiskClient(key: APIKeyStore().read() ?? "")
+                let client = try await resolveClient()
+                try Task.checkCancellation(); guard requestID == id else { return }
+                phase = "Поиск в Кинопоиске…"
                 let result = try await client.search(query, year: year, page: requested)
                 try Task.checkCancellation(); guard requestID == id else { return }
-                self.client = client; results = result.items; page = requested; totalPages = min(20, max(1, result.totalPages)); searched = true
-            } catch is CancellationError {} catch { if requestID == id { self.error = error.localizedDescription } }
+                activeClient = client; results = result.items; page = requested; totalPages = min(20, max(1, result.totalPages)); searched = true
+            } catch is CancellationError {
+                if requestID == id && !Task.isCancelled { self.error = "Запрос прерван. Повторите поиск." }
+            } catch { if requestID == id && !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
     func select(_ film: KinopoiskFilm, state: AppState) {
         cancel(); let id = requestID
-        error = nil; posterError = nil; preview = nil; details = nil; busy = true
+        error = nil; posterError = nil; preview = nil; details = nil; baseline = [:]
+        selection = .init(fields: []); busy = true; phase = "Загрузка карточки и участников…"
         task = Task {
-            defer { if requestID == id { busy = false } }
+            defer { finish(id) }
             do {
-                guard let client else { return }
+                // The normal path uses the same key as the selected result page.
+                guard let client = activeClient ?? client else {
+                    throw StudioError.message("Сначала выполните поиск.")
+                }
                 let found = try await client.details(film.id)
+                try Task.checkCancellation(); guard requestID == id else { return }
+                phase = "Чтение существующих тегов…"
                 let existing = try await state.russianTags(scope: found.film.scope)
                 try Task.checkCancellation(); guard requestID == id else { return }
                 baseline = existing; details = found
                 selection = KinopoiskImportSelection(fields: Set(found.fields.keys))
                 if let url = found.film.posterUrlPreview ?? found.film.posterUrl {
+                    phase = "Загрузка предпросмотра постера…"
                     do {
                         let image = try await client.poster(url)
                         let thumb = await Task.detached { image.thumbnail() }.value
                         try Task.checkCancellation(); guard requestID == id else { return }
                         preview = thumb
-                    } catch is CancellationError {} catch { if requestID == id { posterError = error.localizedDescription } }
+                    } catch is CancellationError {
+                        if requestID == id && !Task.isCancelled { posterError = "Запрос постера прерван." }
+                    } catch { if requestID == id && !Task.isCancelled { posterError = error.localizedDescription } }
                 }
-            } catch is CancellationError {} catch { if requestID == id { self.error = error.localizedDescription } }
+            } catch is CancellationError {
+                if requestID == id && !Task.isCancelled { self.error = "Загрузка карточки прервана. Повторите выбор." }
+            } catch { if requestID == id && !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
     func apply(state: AppState, sourceID: UUID, generation: UUID, done: @escaping @MainActor () -> Void) {
-        guard let details, let client else { return }
+        guard let details, let client = activeClient ?? client else { return }
         cancel(); let id = requestID
-        busy = true; applying = true; error = nil
+        busy = true; applying = true; error = nil; phase = "Перенос данных…"
         task = Task {
-            defer { if requestID == id { busy = false; applying = false } }
+            defer { finish(id) }
             do {
                 try await state.applyKinopoisk(details, selection: selection, client: client, sourceID: sourceID, generation: generation)
                 try Task.checkCancellation(); guard requestID == id else { return }
                 done()
-            } catch is CancellationError {} catch { if requestID == id { self.error = error.localizedDescription } }
+            } catch is CancellationError {
+                if requestID == id && !Task.isCancelled { self.error = "Рабочая область изменилась. Откройте поиск заново." }
+            } catch { if requestID == id && !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
 }

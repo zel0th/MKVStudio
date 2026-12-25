@@ -23,6 +23,7 @@ struct KinopoiskTests {
         let requests = await recorder.requests
         let query = URLComponents(url: requests[0].url!, resolvingAgainstBaseURL: false)!.queryItems!
         #expect(query.contains(URLQueryItem(name: "keyword", value: "текст & + кино")))
+        #expect(requests[0].url!.absoluteString.contains("%2B"))
         #expect(query.contains(URLQueryItem(name: "page", value: "2")))
         #expect(requests[0].value(forHTTPHeaderField: "X-API-KEY") == "test-key")
         let details = try await client.details(301)
@@ -36,6 +37,7 @@ struct KinopoiskTests {
         #expect(last?.value(forHTTPHeaderField: "X-API-KEY") == nil)
         #expect(KinopoiskClient.filmID("https://www.kinopoisk.ru/series/301/?x=1") == 301)
         #expect(KinopoiskClient.filmID("https://evil.test/film/301/") == nil)
+        #expect(KinopoiskClient.filmID("17000000") == 17_000_000)
         #expect(KinopoiskClient.posterURL("https://localhost/a.jpg") == nil)
         #expect(KinopoiskClient.posterURL("https://kinopoiskapiunofficial.tech.evil.test/a.jpg") == nil)
         #expect(KinopoiskClient.posterURL("http://st.kp.yandex.net/a.jpg")?.scheme == "https")
@@ -44,7 +46,7 @@ struct KinopoiskTests {
     }
     @Test("API failures are actionable; invalid images and malformed responses never become attachments")
     func failures() async throws {
-        for status in [401, 402, 403, 404, 429, 500] {
+        for status in [302, 400, 401, 402, 403, 404, 429, 500] {
             let client = KinopoiskClient(key: "test-key", transport: { _, _, _ in HTTPPayload(status: status, data: Data("secret body".utf8)) })
             var failed = false
             do { _ = try await client.search("Фильм") } catch { failed = true; #expect(!error.localizedDescription.contains("secret body")) }
@@ -60,6 +62,135 @@ struct KinopoiskTests {
         let task = Task { try await slow.search("Фильм") }; task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
     }
+    @Test("Credential timeout and cancellation cannot wait for synchronous Security work")
+    func credentialDeadline() async throws {
+        let key = try await APIKeyStore.boundedRead(timeout: 3) { "fixture-only" }
+        #expect(key == "fixture-only")
+        let start = ContinuousClock.now
+        var failed = false
+        do {
+            _ = try await APIKeyStore.boundedRead(timeout: 0.1) {
+                Thread.sleep(forTimeInterval: 1.5)
+                return "late-fixture"
+            }
+        } catch {
+            failed = true
+            #expect(error.localizedDescription.contains("Связка ключей") && !error.localizedDescription.contains("late-fixture"))
+        }
+        #expect(failed && start.duration(to: .now) < .seconds(1))
+        let canceled = Task { try await APIKeyStore.boundedRead(timeout: 3) { "not-executed-or-ignored" } }
+        canceled.cancel()
+        await #expect(throws: CancellationError.self) { try await canceled.value }
+        // The previous blocked read eventually finishes; it cannot complete
+        // another continuation or prevent a later successful read.
+        let next = try await APIKeyStore.boundedRead(timeout: 4) { "new-fixture" }
+        #expect(next == "new-fixture")
+    }
+
+    @Test("Search model renders key and network failures, empty results, fresh retry and query cancellation")
+    @MainActor func searchLifecycle() async throws {
+        let model = KinopoiskSearchModel(query: "   ")
+        let recorder = RequestRecorder()
+        let reply = Self.filmJSON
+        let client = KinopoiskClient(key: "fixture", transport: { request, _, _ in
+            await recorder.add(request)
+            let keyword = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "keyword" })?.value
+            if keyword == "ошибка" { return HTTPPayload(status: 401, data: Data("private-response".utf8)) }
+            if keyword == "пусто" { return HTTPPayload(status: 200, data: Data(#"{"totalPages":0,"items":[]}"#.utf8)) }
+            return HTTPPayload(status: 200, data: Data("{\"totalPages\":2,\"items\":[\(reply)]}".utf8))
+        })
+        defer { model.cancel() }
+        model.search()
+        #expect(!model.busy && model.error != nil && model.results.isEmpty)
+        model.query = "фильм"
+        model.clientProvider = { throw StudioError.message("Нет доступа к Связке ключей.") }
+        model.search()
+        try await Self.waitForIdle(model)
+        #expect(model.error?.contains("Связке ключей") == true && !model.searched && model.phase == nil)
+        let before = await recorder.requests
+        #expect(before.isEmpty)
+
+        // After an unsuccessful key read, another search resolves the provider;
+        // successful production searches must not reuse a revoked/stale key.
+        model.clientProvider = { client }
+        model.query = "ошибка"
+        model.search()
+        try await Self.waitForIdle(model)
+        #expect(model.error?.contains("Ключ API") == true && model.error?.contains("private-response") == false)
+        #expect(model.results.isEmpty && !model.searched && model.phase == nil)
+        model.query = "пусто"
+        model.search()
+        try await Self.waitForIdle(model)
+        #expect(model.searched && model.error == nil && model.results.isEmpty && model.totalPages == 1)
+        model.query = "фильм"
+        model.search(page: 2)
+        try await Self.waitForIdle(model)
+        #expect(model.page == 2 && model.totalPages == 2 && model.results.map(\.id) == [301] && model.searched)
+        model.clientProvider = { throw StudioError.message("Доступ к ключу отозван.") }
+        model.search()
+        try await Self.waitForIdle(model)
+        #expect(model.error?.contains("отозван") == true && model.results.isEmpty)
+        model.year = "2000"
+        #expect(model.page == 1 && model.totalPages == 1 && !model.busy && model.error == nil && !model.searched)
+    }
+
+    @Test("Late results cannot replace a newer query or revive stopped loading")
+    @MainActor func staleSearch() async throws {
+        let gate = SearchFixtureGate()
+        let firstJSON = Self.filmJSON, secondJSON = Self.filmJSON.replacingOccurrences(of: "301", with: "302")
+        let model = KinopoiskSearchModel(query: "старый")
+        let client = KinopoiskClient(key: "fixture", transport: { request, _, _ in
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "keyword" })?.value
+            if query == "старый" || query == "остановить" {
+                // Intentionally ignore cancellation: exercise the model's request ID
+                // (not just a cooperative transport that throws on cancel).
+                await gate.wait()
+                return HTTPPayload(status: 200, data: Data("{\"totalPages\":1,\"items\":[\(firstJSON)]}".utf8))
+            }
+            return HTTPPayload(status: 200, data: Data("{\"totalPages\":1,\"items\":[\(secondJSON)]}".utf8))
+        })
+        model.client = client
+        defer { model.cancel(); Task { await gate.release() } }
+        model.search()
+        for _ in 0..<300 {
+            let waiting = await gate.waiting
+            if waiting { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let started = await gate.waiting
+        #expect(started && model.busy)
+        model.query = "новый"
+        #expect(!model.busy && model.phase == nil && model.results.isEmpty)
+        model.search()
+        try await Self.waitForIdle(model)
+        #expect(model.results.map(\.id) == [302])
+        await gate.release()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.results.map(\.id) == [302] && !model.busy && model.error == nil)
+        model.query = "остановить"
+        model.search()
+        for _ in 0..<300 {
+            let waiting = await gate.waiting
+            if waiting { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let stopping = await gate.waiting
+        #expect(stopping && model.busy)
+        model.stop()
+        #expect(!model.busy && model.error?.contains("остановлен") == true && model.results.isEmpty)
+        await gate.release()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!model.busy && model.phase == nil && model.results.isEmpty && !model.searched)
+    }
+
+    @MainActor private static func waitForIdle(_ model: KinopoiskSearchModel) async throws {
+        for _ in 0..<300 {
+            if !model.busy { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw StudioError.message("Search lifecycle fixture did not finish.")
+    }
+
     @Test("Selected tags and poster survive queue/project roundtrip; sources, translations and unselected fields stay intact")
     @MainActor func importing() async throws {
         let tools = try EngineTests().tools(), fixture = try Fixture()
@@ -195,6 +326,28 @@ struct KinopoiskTests {
         let slow = Task { try await BoundedHTTP.load(request("/slow"), limit: 64, poster: false) }
         try await Task.sleep(for: .milliseconds(100)); slow.cancel()
         await #expect(throws: CancellationError.self) { try await slow.value }
+        // A real stalled local server cannot outlive the transfer deadline.
+        let start = ContinuousClock.now
+        var timedOut = false
+        do { _ = try await BoundedHTTP.load(request("/slow"), limit: 64, poster: false, maximumDuration: 0.15) }
+        catch { timedOut = error.localizedDescription.contains("вовремя") }
+        #expect(timedOut && start.duration(to: .now) < .seconds(1.5))
+        for (code, phrase) in [(NSURLErrorTimedOut, "вовремя"), (NSURLErrorCannotFindHost, "DNS"),
+                               (NSURLErrorSecureConnectionFailed, "TLS"), (NSURLErrorCancelled, "прервано")] {
+            let failure = BoundedHTTP.networkError(NSError(domain: NSURLErrorDomain, code: code,
+                userInfo: [NSLocalizedDescriptionKey: "private-query-and-key"]))
+            #expect(failure.localizedDescription.contains(phrase) && !failure.localizedDescription.contains("private-query-and-key"))
+        }
+    }
+}
+actor SearchFixtureGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    var waiting: Bool { continuation != nil }
+    func wait() async {
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func release() {
+        let value = continuation; continuation = nil; value?.resume()
     }
 }
 actor RequestRecorder {

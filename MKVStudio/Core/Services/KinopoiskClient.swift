@@ -76,16 +76,22 @@ struct KinopoiskClient: Sendable {
     var transport: KinopoiskTransport = { request, limit, poster in
         try await BoundedHTTP.load(request, limit: limit, poster: poster)
     }
+    static func saved() async throws -> Self {
+        let key = try await APIKeyStore().readForNetwork() ?? ""
+        try Task.checkCancellation()
+        guard validKey(key) else { throw StudioError.message("Введите и сохраните ключ Kinopoisk Unofficial API в настройках MKVStudio.") }
+        return Self(key: key)
+    }
     static func validKey(_ value: String) -> Bool {
         !value.isEmpty && value.utf8.count <= 512 && value.utf8.allSatisfy { $0 > 32 && $0 < 127 }
     }
     static func filmID(_ text: String) -> Int? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let id = Int(text), (1...15_000_000).contains(id) { return id }
+        if let id = Int(text), (1...17_000_000).contains(id) { return id }
         guard let url = URL(string: text), ["kinopoisk.ru", "www.kinopoisk.ru"].contains(url.host?.lowercased() ?? ""),
               ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
-        guard parts.count >= 2, ["film", "series"].contains(parts[0]), let id = Int(parts[1]), (1...15_000_000).contains(id) else { return nil }
+        guard parts.count >= 2, ["film", "series"].contains(parts[0]), let id = Int(parts[1]), (1...17_000_000).contains(id) else { return nil }
         return id
     }
     func search(_ text: String, year: String = "", page: Int = 1) async throws -> KinopoiskPage {
@@ -94,6 +100,7 @@ struct KinopoiskClient: Sendable {
         if let id = Self.filmID(text) { return KinopoiskPage(totalPages: 1, items: [try await film(id)]) }
         if text.contains("://") { throw StudioError.message("Используйте ссылку вида https://www.kinopoisk.ru/film/301/ или название.") }
         var query = [URLQueryItem(name: "keyword", value: text), URLQueryItem(name: "page", value: String(page))]
+        let year = year.trimmingCharacters(in: .whitespacesAndNewlines)
         if !year.isEmpty {
             guard let number = Int(year), (1000...3000).contains(number) else { throw StudioError.message("Год должен состоять из четырёх цифр.") }
             query += [URLQueryItem(name: "yearFrom", value: year), URLQueryItem(name: "yearTo", value: year)]
@@ -101,11 +108,11 @@ struct KinopoiskClient: Sendable {
         return try await json("/api/v2.2/films", query: query)
     }
     func film(_ id: Int) async throws -> KinopoiskFilm {
-        guard (1...15_000_000).contains(id) else { throw StudioError.message("Некорректный ID фильма.") }
+        guard (1...17_000_000).contains(id) else { throw StudioError.message("Некорректный ID фильма.") }
         return try await json("/api/v2.2/films/\(id)")
     }
     func seasons(_ id: Int) async throws -> KinopoiskSeasonResponse {
-        guard (1...15_000_000).contains(id) else { throw StudioError.message("Некорректный ID сериала.") }
+        guard (1...17_000_000).contains(id) else { throw StudioError.message("Некорректный ID сериала.") }
         return try await json("/api/v2.2/films/\(id)/seasons")
     }
     func details(_ id: Int) async throws -> KinopoiskDetails {
@@ -119,9 +126,13 @@ struct KinopoiskClient: Sendable {
         guard Self.validKey(key) else { throw StudioError.message("Введите и сохраните ключ Kinopoisk Unofficial API в настройках.") }
         var components = URLComponents(); components.scheme = "https"; components.host = Self.apiHost; components.path = path
         components.queryItems = query.isEmpty ? nil : query
+        // Literal '+' is not a space: form-style query decoders interpret raw
+        // plus signs as spaces even when URLComponents round-trips locally.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         var request = URLRequest(url: components.url!); request.timeoutInterval = 25
         request.setValue(key, forHTTPHeaderField: "X-API-KEY"); request.setValue("application/json", forHTTPHeaderField: "Accept")
         let response = try await transport(request, 2 * 1024 * 1024, false)
+        try Task.checkCancellation()
         try Self.checkStatus(response.status)
         do { return try JSONDecoder().decode(T.self, from: response.data) }
         catch { throw StudioError.message("Сервис вернул данные в неизвестном формате. Попробуйте позже.") }
@@ -129,6 +140,8 @@ struct KinopoiskClient: Sendable {
     static func checkStatus(_ status: Int) throws {
         switch status {
         case 200...299: return
+        case 300...399: throw StudioError.message("Сервис перенаправил запрос (HTTP \(status)). Проверьте доступ к API; ключ не передан другому адресу.")
+        case 400: throw StudioError.message("Сервис отклонил параметры запроса. Проверьте название или ID и год.")
         case 401: throw StudioError.message("Ключ API не принят. Проверьте его в настройках.")
         case 402: throw StudioError.message("Лимит запросов API исчерпан. Проверьте тариф или попробуйте позже.")
         case 403: throw StudioError.message("Доступ к API запрещён. Проверьте состояние учётной записи сервиса.")

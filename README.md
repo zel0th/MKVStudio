@@ -1,4 +1,4 @@
-# MKVStudio 0.6.2 (предварительная сборка / preview)
+# MKVStudio 0.6.3 (предварительная сборка / preview)
 
 Нативная macOS-обёртка над **mkvmerge, mkvinfo, mkvextract и mkvpropedit** на SwiftUI. Обработка медиа выполняется внешними консольными утилитами. Приложение не декодирует и не перекодирует аудио и видео.
 
@@ -39,7 +39,7 @@
 
 ## Запуск и инструменты
 
-Основной дистрибутив — `build/MKVStudio-0.6.2-macOS-arm64.dmg`: приложение, ссылка «Программы» и краткая инструкция. ZIP содержит такое же автономное приложение. После копирования образ можно извлечь.
+Основной дистрибутив — `build/MKVStudio-0.6.3-macOS-arm64.dmg`: приложение, ссылка «Программы» и краткая инструкция. ZIP содержит такое же автономное приложение. После копирования образ можно извлечь.
 
 Требуются **Apple Silicon и macOS 14+**. Сборка имеет локальную ad-hoc подпись и пока не нотарифицирована Apple. Защиту macOS отключать не нужно.
 
@@ -105,7 +105,15 @@ MKVSTUDIO_TOOLS_DIRECTORY="$PWD/build/MKVStudio.app/Contents/Helpers/ConsoleTool
 
 Горячая клавиша ⌘⇧P открывает подготовку сезона. В «Настройки → Основные» можно вручную проверить последний стабильный выпуск через публичный API GitHub, сравниваются числовые версии; ссылка ведёт на фиксированную официальную страницу репозитория. Архивы не скачиваются и не устанавливаются автоматически. При восстановлении зависшее задание помечается ошибочным и этот статус сохраняется, временные файлы не удаляются.
 
-### English: 0.6.2 preview
+### Новый поиск в версии 0.6.3
+
+Поиск фильмов и названий эпизодов остаётся на документированном Kinopoisk Unofficial API. Приложение показывает этап запроса, позволяет остановить поиск или изменить запрос, не отображает результаты от предыдущего запроса. Чтение сохранённого ключа происходит вне главного потока (не более 8 секунд ожидания); каждый сетевой запрос ограничен 30 секундами, в том числе при отсутствии завершения передачи. Ошибки DNS/TLS, неверный ключ, лимиты и некорректные ответы имеют отдельные сообщения. Если macOS не разрешает использовать сохранённый ключ после обновления приложения, в настройках «Информация о фильмах» нажмите «Проверить доступ» или сохраните ключ заново. Ключи и ответы с ошибками не журналируются. Реальную доступность API на вашем Mac необходимо проверить отдельно; см. [проверки 0.6.3](Docs/verification-0.6.3.md).
+
+### English: 0.6.3 preview
+
+Kinopoisk movie and season lookup shows its current stage, can be stopped and discards stale results when the input changes. Credential retrieval is off the main thread with an eight-second deadline; HTTP transfers have a 30-second wall-clock deadline and distinct DNS, TLS, timeout and provider status errors. An explicit **Check access** control in the movie-information settings can allow the normal system authorization prompt; enter the key again if necessary. No keys or provider error bodies are logged. Live provider availability and actual authorization on the user's Mac remain unverified.
+
+#### Previous 0.6.2 preview
 
 - **Prepare season for Infuse** (⌘⇧P): match local episode numbers as before, then explicitly query Kinopoisk Unofficial API using your saved key. Select the series and preview the exact EN/RU fields for the chosen season. Missing, duplicate, unusable titles and episodes missing from the local selection are visible. Only available language-specific names are used; there is no machine translation or automatic replacement of existing values by default. Local paths and media are never sent to the API.
 - Batch profiles: prefer added Russian audio, preserve source audio defaults, or require Russian audio and Russian forced signs. Save one custom combination locally; no paths, titles, files or credentials are stored in the preset. Existing subtitle-force policy is unchanged.

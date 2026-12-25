@@ -65,6 +65,9 @@ func expectCancellation<T>(_ action: () async throws -> T) async throws {
         let kinopoisk = KinopoiskTests()
         try await kinopoisk.requests(); print("PASS API requests, schema and credential isolation")
         try await kinopoisk.failures(); print("PASS API failures, invalid images and cancellation")
+        try await kinopoisk.credentialDeadline(); print("PASS credential deadlines and cancellation despite blocked synchronous work")
+        try await kinopoisk.searchLifecycle(); print("PASS search state: key errors, unauthorized, empty, results and fresh-key retry")
+        try await kinopoisk.staleSearch(); print("PASS late search results, input changes and explicit stop")
         try await kinopoisk.importing(); print("PASS selected online tags/poster through real remux, queue persistence and unchanged streams")
         try await kinopoisk.atomicity(); print("PASS series scope, language conflicts, stale workspace and atomic import")
         try await kinopoisk.http(); print("PASS actual bounded HTTP transport, redirects and cancellation")
@@ -79,7 +82,7 @@ func expectCancellation<T>(_ action: () async throws -> T) async throws {
         try await season.embeddedForcedSubtitlePolicy(); print("PASS existing forced subtitles without replacement; exclusive new signs with replacement")
         try await season.metadataAndProfiles(); print("PASS season API titles, strict profiles, SHA-256 and cancellation; real season test also checks audit and tamper detection")
         try await season.readOnlyUpdates(); print("PASS explicit read-only GitHub release check and numeric versions")
-        print("43 integration checks passed")
+        print("46 integration checks passed")
     }
 }
 '''

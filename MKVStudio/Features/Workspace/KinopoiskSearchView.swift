@@ -24,8 +24,9 @@ struct KinopoiskSearchView: View {
                 Text("Kinopoisk Unofficial API · данные на русском языке").foregroundStyle(.secondary)
                 HStack {
                     TextField("Название, ссылка Кинопоиска или ID", text: $model.query)
-                        .textFieldStyle(.roundedBorder).onSubmit { if !model.busy { model.search() } }
-                    TextField("Год", text: $model.year).textFieldStyle(.roundedBorder).frame(width: 75)
+                        .textFieldStyle(.roundedBorder).disabled(model.applying).onSubmit { if !model.busy { model.search() } }
+                    TextField("Год", text: $model.year).textFieldStyle(.roundedBorder).frame(width: 75).disabled(model.applying)
+                        .onSubmit { if !model.busy { model.search() } }
                     Button("Найти") { model.search() }.buttonStyle(.borderedProminent)
                         .disabled(model.busy || model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -38,7 +39,11 @@ struct KinopoiskSearchView: View {
             }
             Divider()
             HStack {
-                if model.busy { ProgressView().controlSize(.small); Text(model.applying ? "Перенос данных…" : "Загрузка…").foregroundStyle(.secondary) }
+                if model.busy {
+                    ProgressView().controlSize(.small)
+                    Text(model.phase ?? "Загрузка…").foregroundStyle(.secondary)
+                    Button("Остановить") { model.stop() }.disabled(model.applying)
+                }
                 Spacer()
                 Button("Отмена") { model.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Перенести выбранное") {
@@ -50,6 +55,9 @@ struct KinopoiskSearchView: View {
         .frame(width: 900, height: 680)
         .onDisappear { model.cancel() }
         .onChange(of: state.files.first?.id) { if state.files.first?.id != context.id { model.cancel(); dismiss() } }
+        .onChange(of: state.metadataGeneration) {
+            if state.metadataGeneration != context.generation && !model.applying { model.cancel(); dismiss() }
+        }
     }
     private var resultList: some View {
         VStack(spacing: 0) {

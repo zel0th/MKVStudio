@@ -10,42 +10,74 @@ final class BoundedHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var finished = false
     private var data = Data()
     private var status = 0
+    private var deadline: (any DispatchSourceTimer)?
     private let limit: Int
     private let poster: Bool
     init(limit: Int, poster: Bool) { self.limit = limit; self.poster = poster }
-    static func load(_ request: URLRequest, limit: Int, poster: Bool) async throws -> HTTPPayload {
+    static func load(_ request: URLRequest, limit: Int, poster: Bool, maximumDuration: TimeInterval = 30) async throws -> HTTPPayload {
         let transfer = BoundedHTTP(limit: limit, poster: poster)
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { transfer.start(request, continuation: $0) }
+            try await withCheckedThrowingContinuation { transfer.start(request, maximumDuration: maximumDuration, continuation: $0) }
         } onCancel: { transfer.complete(.failure(CancellationError())) }
     }
-    private func start(_ request: URLRequest, continuation: CheckedContinuation<HTTPPayload, any Error>) {
+    private static let setupQueue = DispatchQueue(label: "MKVStudio.http.setup", qos: .userInitiated)
+    private func start(_ request: URLRequest, maximumDuration: TimeInterval, continuation: CheckedContinuation<HTTPPayload, any Error>) {
         lock.lock()
         guard !finished else { lock.unlock(); continuation.resume(throwing: CancellationError()); return }
         self.continuation = continuation
+        // The independent timer also covers session setup, missing delegate
+        // completion and trickled data. Do not hold the lock while calling
+        // Foundation or run its setup in the continuation's synchronous body.
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+        timer.schedule(deadline: .now() + maximumDuration)
+        timer.setEventHandler { [weak self] in self?.complete(.failure(Self.timeoutError)) }
+        deadline = timer
+        timer.resume()
+        lock.unlock()
+        Self.setupQueue.async { self.configure(request, maximumDuration: maximumDuration) }
+    }
+    private var isPending: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !finished
+    }
+    private func configure(_ request: URLRequest, maximumDuration: TimeInterval) {
+        guard isPending else { return }
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil; config.urlCredentialStorage = nil; config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.timeoutIntervalForRequest = 25; config.timeoutIntervalForResource = 45
+        config.timeoutIntervalForRequest = 25; config.timeoutIntervalForResource = maximumDuration
+        config.waitsForConnectivity = false
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-        self.session = session
-        let task = session.dataTask(with: request); self.task = task
-        task.resume(); lock.unlock()
+        let task = session.dataTask(with: request)
+        lock.lock()
+        guard !finished else { lock.unlock(); session.invalidateAndCancel(); return }
+        self.session = session; self.task = task
+        lock.unlock()
+        // Cancellation after unlock invalidates the session; a cancelled
+        // suspended task cannot send a request when resume races with cancel.
+        task.resume()
     }
     private func complete(_ result: Result<HTTPPayload, any Error>) {
         lock.lock()
         guard !finished else { lock.unlock(); return }
         finished = true
-        let callback = continuation, session = session
-        continuation = nil; self.session = nil; task = nil; data.removeAll(keepingCapacity: false)
+        let callback = continuation, session = session, timer = deadline
+        continuation = nil; self.session = nil; task = nil; deadline = nil; data.removeAll(keepingCapacity: false)
         lock.unlock()
-        session?.invalidateAndCancel(); callback?.resume(with: result)
+        timer?.cancel()
+        // Resume the caller before asking Foundation to tear the transfer down.
+        callback?.resume(with: result); session?.invalidateAndCancel()
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
-        guard let response = response as? HTTPURLResponse, response.expectedContentLength <= limit else {
-            completionHandler(.cancel); complete(.failure(StudioError.message("Ответ сервиса превышает допустимый размер."))); return
+        guard let response = response as? HTTPURLResponse else {
+            complete(.failure(StudioError.message("Сервис вернул не HTTP-ответ."))); completionHandler(.cancel); return
         }
-        lock.lock(); status = response.statusCode; lock.unlock()
+        guard response.expectedContentLength <= limit else {
+            complete(.failure(StudioError.message("Ответ сервиса превышает допустимый размер."))); completionHandler(.cancel); return
+        }
+        lock.lock()
+        guard !finished else { lock.unlock(); completionHandler(.cancel); return }
+        status = response.statusCode; lock.unlock()
         completionHandler(.allow)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
@@ -59,9 +91,30 @@ final class BoundedHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         lock.lock(); let result = HTTPPayload(status: status, data: data); lock.unlock()
         if let error {
-            if (error as NSError).code == NSURLErrorCancelled { complete(.failure(CancellationError())) }
-            else { complete(.failure(StudioError.message("Не удалось подключиться к сервису. Проверьте интернет и повторите запрос."))) }
+            // Only our cancellation handler reports CancellationError. An
+            // unsolicited URLSession cancellation is a visible network failure.
+            complete(.failure(Self.networkError(error)))
         } else { complete(.success(result)) }
+    }
+    static var timeoutError: StudioError {
+        .message("Сервис не ответил вовремя. Проверьте соединение и повторите запрос.")
+    }
+    static func networkError(_ error: any Error) -> StudioError {
+        let value = error as NSError
+        guard value.domain == NSURLErrorDomain else { return .message("Не удалось получить ответ сервиса. Повторите запрос.") }
+        switch value.code {
+        case NSURLErrorTimedOut: return timeoutError
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+            return .message("Не удалось определить адрес сервиса (DNS). Проверьте настройки сети.")
+        case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost:
+            return .message("Не удалось подключиться к сервису. Проверьте интернет и повторите запрос.")
+        case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate,
+             NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid:
+            return .message("Не удалось установить защищённое соединение (TLS). Проверьте дату, сеть и сертификат сервиса.")
+        case NSURLErrorCancelled:
+            return .message("Соединение с сервисом прервано. Повторите запрос.")
+        default: return .message("Не удалось получить ответ сервиса. Проверьте интернет и повторите запрос.")
+        }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         guard poster, let url = request.url, KinopoiskClient.posterURL(url.absoluteString) == url else { completionHandler(nil); return }

@@ -21,6 +21,7 @@ struct SeasonPreparationView: View {
     @State private var metadataOnlyEmpty = true
     @State private var metadataMessage: String?
     @State private var metadataBusy = false
+    @State private var metadataPhase: String?
     @State private var metadataTask: Task<Void, Never>?
     @State private var metadataRequest = UUID()
 
@@ -180,13 +181,19 @@ struct SeasonPreparationView: View {
             Text("Выберите сериал (сезон \(season)). Требуется сохранённый ключ в настройках. В сеть отправляются только название или ID, затем ID сериала; ни имена файлов, ни видео не передаются. Переводы не придумываются.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
-                TextField("Название, ID или ссылка Кинопоиска", text: $metadataQuery)
-                    .onSubmit { if !metadataBusy { searchSeries() } }
-                    .disabled(metadataBusy)
+                TextField("Название, ID или ссылка Кинопоиска", text: Binding(get: { metadataQuery }, set: { value in
+                    guard value != metadataQuery else { return }
+                    cancelMetadata()
+                    metadataQuery = value; metadataCandidates = []; metadataPreview = nil; metadataMessage = nil
+                })).onSubmit { if !metadataBusy { searchSeries() } }
                 Button("Найти", action: searchSeries).buttonStyle(.borderedProminent)
                     .disabled(metadataBusy || metadataQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if metadataBusy { ProgressView().controlSize(.small); Button("Отмена", action: cancelMetadata) }
+                if metadataBusy {
+                    ProgressView().controlSize(.small)
+                    Button("Остановить") { cancelMetadata(); metadataMessage = "Запрос остановлен." }
+                }
             }
+            if let metadataPhase { Text(metadataPhase).font(.caption).foregroundStyle(.secondary) }
             if let metadataMessage { Text(metadataMessage).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
             if let preview = metadataPreview {
                 Text("\(preview.film.title) · ID \(preview.film.id) · сезон \(preview.season)").font(.headline)
@@ -241,39 +248,47 @@ struct SeasonPreparationView: View {
     }
 
     private func cancelMetadata() {
-        metadataRequest = UUID(); metadataTask?.cancel(); metadataTask = nil; metadataBusy = false
+        metadataRequest = UUID(); metadataTask?.cancel(); metadataTask = nil; metadataBusy = false; metadataPhase = nil
     }
     private func searchSeries() {
         cancelMetadata()
         let id = metadataRequest
         let query = metadataQuery
-        metadataCandidates = []; metadataPreview = nil; metadataMessage = nil; metadataBusy = true
+        metadataCandidates = []; metadataPreview = nil; metadataMessage = nil; metadataBusy = true; metadataPhase = "Проверка ключа API…"
         metadataTask = Task {
-            defer { if metadataRequest == id { metadataBusy = false; metadataTask = nil } }
+            defer { if metadataRequest == id { metadataBusy = false; metadataTask = nil; metadataPhase = nil } }
             do {
-                let client = KinopoiskClient(key: try APIKeyStore().read() ?? "")
+                let client = try await KinopoiskClient.saved()
+                try Task.checkCancellation(); guard metadataRequest == id else { return }
+                metadataPhase = "Поиск сериала…"
                 let found = try await client.search(query)
                 try Task.checkCancellation(); guard metadataRequest == id else { return }
                 metadataCandidates = found.items.filter(\.isSeries)
                 if metadataCandidates.isEmpty { metadataMessage = "Сериалы не найдены. Уточните название или введите ID/ссылку." }
                 else if found.totalPages > 1 { metadataMessage = "Показана первая страница. Уточните название или введите ID, если нужного сериала нет." }
-            } catch is CancellationError {} catch { if metadataRequest == id { metadataMessage = error.localizedDescription } }
+            } catch is CancellationError {
+                if metadataRequest == id && !Task.isCancelled { metadataMessage = "Запрос прерван. Повторите поиск." }
+            } catch { if metadataRequest == id && !Task.isCancelled { metadataMessage = error.localizedDescription } }
         }
     }
     private func loadSeason(_ candidate: KinopoiskFilm) {
         cancelMetadata()
         let id = metadataRequest
         let chosenSeason = season, selectedEpisodes = episodes
-        metadataPreview = nil; metadataMessage = nil; metadataBusy = true
+        metadataPreview = nil; metadataMessage = nil; metadataBusy = true; metadataPhase = "Проверка ключа API…"
         metadataTask = Task {
-            defer { if metadataRequest == id { metadataBusy = false; metadataTask = nil } }
+            defer { if metadataRequest == id { metadataBusy = false; metadataTask = nil; metadataPhase = nil } }
             do {
-                let client = KinopoiskClient(key: try APIKeyStore().read() ?? "")
+                let client = try await KinopoiskClient.saved()
+                try Task.checkCancellation(); guard metadataRequest == id else { return }
+                metadataPhase = "Загрузка названий сезона…"
                 let response = try await client.seasons(candidate.id)
                 let preview = try SeasonPreparation.titlePreview(film: candidate, response: response, season: chosenSeason, episodes: selectedEpisodes)
                 try Task.checkCancellation(); guard metadataRequest == id else { return }
                 metadataPreview = preview
-            } catch is CancellationError {} catch { if metadataRequest == id { metadataMessage = error.localizedDescription } }
+            } catch is CancellationError {
+                if metadataRequest == id && !Task.isCancelled { metadataMessage = "Запрос прерван. Повторите поиск." }
+            } catch { if metadataRequest == id && !Task.isCancelled { metadataMessage = error.localizedDescription } }
         }
     }
 

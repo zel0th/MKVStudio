@@ -6,6 +6,7 @@ on:
     branches:
       - codex/infuse-season-preparation
       - codex/infuse-season-next-0.6.2
+      - codex/kinopoisk-search-0.6.3
 
 permissions:
   contents: read
