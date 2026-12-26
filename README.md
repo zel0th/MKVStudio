@@ -1,4 +1,20 @@
-# MKVStudio 0.6.1
+# MKVStudio
+
+**Текущая проверенная предварительная версия / Current verified preview: 0.6.3** · Apple Silicon · macOS 14+
+
+[Скачать / Download release v0.6.3](https://github.com/zel0th/MKVStudio/releases/tag/v0.6.3) · [Исходники этой сборки / Exact release source](https://github.com/zel0th/MKVStudio/tree/af3d349fd56cfadb5dc99d10fe5ff82def138a56)
+
+Нативная оболочка MKVToolNix: объединение, извлечение и правка дорожек, вложения, главы, метаданные, флаги дорожек, профили и проверки. Встроенные CLI-инструменты, без перекодирования. Поиск Кинопоиска с отменой и ограничением времени.
+
+Native MKVToolNix front end: mux, extract, edit tracks, attachments, chapters, metadata, track flags, profiles and validation. Bundled CLI tools, no transcoding. Kinopoisk search supports cancellation and a timeout.
+
+Реальные API Кинопоиска и Infuse не проверены; сторонние компоненты сохраняют лицензии. / Live Kinopoisk API and Infuse integration are not verified; third-party licenses remain intact.
+
+Распакуйте архив (или откройте DMG, если он предусмотрен выпуском) и перенесите `MKVStudio.app` в «Программы». Сборка подписана ad hoc, без нотариализации Apple. / Unpack the archive (or open the DMG if supplied) and move the application to Applications. Ad-hoc signed, not Apple-notarized.
+
+## Документация предыдущей версии / Previous-version documentation
+
+Ниже сохранена документация предыдущего состояния основной ветки. Номера версий и ссылки в ней относятся к прежним выпускам. / The documentation below preserves the earlier main-branch state; its version numbers and links refer to earlier releases.
 
 Нативная macOS-обёртка над **mkvmerge, mkvinfo, mkvextract и mkvpropedit** на SwiftUI. Обработка медиа выполняется внешними консольными утилитами. Приложение не декодирует и не перекодирует аудио и видео.
 
