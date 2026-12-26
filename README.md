@@ -148,3 +148,13 @@ Kinopoisk movie and season lookup shows its current stage, can be stopped and di
 `Scripts/benchmark-metadata.py` проверяет 300 циклов обработки результатов и миниатюр на фиксированных ответах API без расхода квоты. Это отдельный замер слоя метаданных, не всего интерфейса и не скорости внешнего сервиса. Живой поиск требует ключа; проверки с фикстурами не подменяют его проверку.
 
 Проверка версии 0.5.0: [работоспособность и дистрибутив](Docs/verification-0.5.0.md), [нагрузка](Docs/performance-0.5.0.md). Отдельное тестовое окно с фиксированными ответами собирается через `python3 Scripts/build-ui-harness.py`; оно не включается в релиз и не обращается к внешнему API.
+
+## Лицензия / License
+
+Собственный код MKVStudio распространяется по [MIT](LICENSE); сторонние компоненты сохраняют свои лицензии.
+
+This license applies to MKVStudio's own source code. External console utilities
+and their libraries retain their respective licenses. Release bundles include
+the console tools, matching upstream source archives and license notices under
+Contents/Resources/ConsoleTools; see Distribution/THIRD-PARTY.txt. Samples/Видео.mp4 is covered by
+Samples/Homebrew-LICENSE.txt.
