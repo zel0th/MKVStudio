@@ -1,0 +1,107 @@
+name: Publish already verified MKVStudio 0.6.4
+on:
+  push:
+    branches: [codex/publish-0.6.4]
+    paths: ['.github/workflows/publish-mkvstudio-064-verified.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: mkvstudio-publish-064
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'zel0th/MKVStudio' && github.ref == 'refs/heads/codex/publish-0.6.4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: zel0th/MKVStudio
+    steps:
+      - name: Verify native run and artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=3b400c5394d15ef8fad1c37fcb726ff4ca5c1068
+          gh api repos/zel0th/MKVStudio/actions/runs/52738457934 > run.json
+          jq -e --arg sha "$sha" '.head_sha == $sha and .run_attempt == 1 and .status == "completed" and .conclusion == "success"' run.json >/dev/null
+          gh api repos/zel0th/MKVStudio/actions/runs/52738457934/attempts/1/jobs > jobs.json
+          jq -e 'any(.jobs[]; .id == 163225384158 and .name == "verify" and .conclusion == "success" and ([.steps[] | select(.conclusion == "success") | .name] as $n | $n|index("Build and verify standalone application") != null) and any(.steps[]; .name == "Complete native integration suite using embedded console tools" and .conclusion == "success") and any(.steps[]; .name == "Compare actual ProcessRunner code with v0.6.3" and .conclusion == "success") and any(.steps[]; .name == "Package and verify ZIP and DMG" and .conclusion == "success"))' jobs.json >/dev/null
+          gh api repos/zel0th/MKVStudio/actions/artifacts/18235937725 > meta.json
+          jq -e --arg sha "$sha" '.workflow_run.id == 52738457934 and .workflow_run.head_sha == $sha and .expired == false and .size_in_bytes == 150558055 and .digest == "sha256:b054a41aadc3c36ccc442b59422821f48959bf4c6589b5923f0f8bf8b90ed7a3"' meta.json >/dev/null
+          gh api repos/zel0th/MKVStudio/actions/artifacts/18235937725/zip > preview.zip
+          echo 'b054a41aadc3c36ccc442b59422821f48959bf4c6589b5923f0f8bf8b90ed7a3  preview.zip' | sha256sum -c
+          unzip -tq preview.zip
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('preview.zip') as z:
+              assert sorted(z.namelist()) == sorted(['MKVStudio-0.6.4-macOS-arm64.zip','MKVStudio-0.6.4-macOS-arm64.dmg','SHA256SUMS.txt','preview-integration.txt','process-output-performance.json','process-output-performance.txt']), z.namelist()
+              z.extractall('verified')
+          PY
+          cd verified
+          python3 - <<'PY'
+          import re, pathlib
+          p=pathlib.Path('SHA256SUMS.txt')
+          rows=p.read_text().splitlines()
+          assert len(rows)==2, rows
+          names=[]
+          for row in rows:
+              m=re.fullmatch(r'([a-f0-9]{64}) [ *](MKVStudio-0\.6\.4-macOS-arm64\.(?:zip|dmg))',row)
+              assert m, row
+              names.append(m.group(2))
+          assert sorted(names)==['MKVStudio-0.6.4-macOS-arm64.dmg','MKVStudio-0.6.4-macOS-arm64.zip']
+          assert '47 integration checks passed' in pathlib.Path('preview-integration.txt').read_text()
+          assert 'PASS: exact ProcessRunner capture, exit status, and mailbox parity' in pathlib.Path('process-output-performance.txt').read_text()
+          PY
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq MKVStudio-0.6.4-macOS-arm64.zip
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('MKVStudio-0.6.4-macOS-arm64.zip') as z:
+              root='MKVStudio.app/Contents/'
+              p=plistlib.loads(z.read(root+'Info.plist'))
+              assert p['CFBundleShortVersionString']=='0.6.4'
+              assert p['CFBundleVersion']=='13'
+              assert root+'MacOS/MKVStudio' in z.namelist()
+              assert root+'_CodeSignature/CodeResources' in z.namelist()
+              assert z.read(root+'MacOS/MKVStudio')[:8].hex()=='cffaedfe0c000001'
+          PY
+          cd ..
+          mkdir release
+          cp verified/MKVStudio-0.6.4-macOS-arm64.{zip,dmg} verified/SHA256SUMS.txt verified/process-output-performance.{txt,json} release/
+      - name: Publish only after remote asset verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.6.4
+          sha=3b400c5394d15ef8fad1c37fcb726ff4ca5c1068
+          if gh release view "$tag" >/dev/null 2>&1 || gh api repos/zel0th/MKVStudio/git/ref/tags/"$tag" >/dev/null 2>&1; then
+            echo "Release or tag already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          cat > notes.md <<'NOTES'
+          ## Русский
+          - Устранена избыточная обработка диагностических строк при чтении только метаданных. Буферы разборки строк компактнее; обработка вывода консольных процессов группируется.
+          - На синтетическом потоке метаданных (4,29 МБ) медиана затрат CPU обёртки снизилась с 47,608 до 10,004 мс (−79%), время с 65,014 до 21,623 мс (3,0×). На диагностическом потоке (3,91 МБ) CPU снизился с 115,375 до 96,721 мс (−16%), но медиана времени выросла с 201,383 до 238,828 мс (+19%) при широком разбросе. Пиковая память практически не изменилась.
+          - 47 интеграционных проверок пройдены; результаты обработки вывода побайтно совпали.
+
+          ## English
+          - Avoid unnecessary diagnostic line framing for metadata-only subprocesses; compact line buffering and batched GUI log trimming.
+          - In synthetic 4.29 MB metadata-stream trials, median wrapper CPU dropped from 47.608 to 10.004 ms (−79%) and wall time from 65.014 to 21.623 ms (3.0×). For 3.91 MB diagnostics, median wrapper CPU dropped from 115.375 to 96.721 ms (−16%), while median wall time increased from 201.383 to 238.828 ms (+19%) with wide variation. Peak memory was essentially unchanged.
+          - 47 native integration checks passed. Exact captured output and mailbox parity on every paired trial.
+
+          ## Verification
+          [Native macOS 27 Apple Silicon run](https://github.com/zel0th/MKVStudio/actions/runs/52738457934). Benchmark evaluates the actual changed ProcessRunner code, not full GUI or remux speed; raw paired trials attached. ZIP and DMG verified, local ad hoc signature and ARM64, not notarized. No UI change; existing README screenshots remain representative.
+          NOTES
+          gh release create "$tag" release/* --target "$sha" --title 'MKVStudio 0.6.4 — Process output optimization' --notes-file notes.md --draft --prerelease
+          rid=$(gh api repos/zel0th/MKVStudio/releases --paginate | jq -s -er '[.[][] | select(.tag_name == "v0.6.4" and .draft == true)] | if length == 1 then .[0].id else error("Expected one matching draft") end')
+          gh api repos/zel0th/MKVStudio/releases/"$rid"/assets > assets.json
+          jq -e 'length == 5 and all(.[]; .state == "uploaded")' assets.json >/dev/null
+          for f in release/*; do
+            name=$(basename "$f")
+            digest=$(sha256sum "$f" | cut -d' ' -f1)
+            size=$(stat -c %s "$f")
+            jq -e --arg n "$name" --arg digest "sha256:$digest" --argjson size "$size" 'any(.[]; .name == $n and .digest == $digest and .size == $size)' assets.json >/dev/null
+          done
+          gh release edit "$tag" --draft=false --prerelease
+          gh api repos/zel0th/MKVStudio/releases/tags/"$tag" --jq '{tag_name, target_commitish, draft, prerelease, assets: [.assets[] | {name, size, digest}]}'
