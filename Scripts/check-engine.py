@@ -47,6 +47,7 @@ func expectCancellation<T>(_ action: () async throws -> T) async throws {
         try await tests.hdrMetadata(); print("PASS HDR metadata and unchanged video stream")
         try await tests.legacyPersistence(); print("PASS legacy projects and time validation")
         try await tests.boundedOutput(); print("PASS bounded capture and UI mailbox")
+        try await tests.lineFraming(); print("PASS CR/LF, split UTF-8 and metadata-only process output")
         try await tests.independentTools(); print("PASS independent console executable paths")
         let session = SessionTests()
         try session.removeLastSource(); print("PASS last-source removal clears output and title")
@@ -82,7 +83,7 @@ func expectCancellation<T>(_ action: () async throws -> T) async throws {
         try await season.embeddedForcedSubtitlePolicy(); print("PASS existing forced subtitles without replacement; exclusive new signs with replacement")
         try await season.metadataAndProfiles(); print("PASS season API titles, strict profiles, SHA-256 and cancellation; real season test also checks audit and tamper detection")
         try await season.readOnlyUpdates(); print("PASS explicit read-only GitHub release check and numeric versions")
-        print("46 integration checks passed")
+        print("47 integration checks passed")
     }
 }
 '''

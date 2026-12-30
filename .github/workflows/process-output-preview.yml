@@ -1,0 +1,71 @@
+name: MKVStudio 0.6.4 process output and release preview
+
+# Root promotes the exact staged source commit onto this branch when the serial
+# native queue is free. The staging branch does not execute any workflow.
+on:
+  push:
+    branches: [codex/process-output-0.6.4]
+
+permissions:
+  contents: read
+concurrency:
+  group: mkvstudio-process-output-preview
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'zel0th/MKVStudio' && github.ref == 'refs/heads/codex/process-output-0.6.4'
+    runs-on: xcode-27
+    timeout-minutes: 55
+    steps:
+      - name: Require GitHub-hosted macOS 27 Apple Silicon
+        env:
+          HOST_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST_KIND" = github-hosted
+          test "$(uname -m)" = arm64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 27
+          sw_vers
+          xcodebuild -version
+          swift --version
+          python3 --version
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build and verify standalone application
+        run: bash Scripts/build-app.sh
+      - name: Complete native integration suite using embedded console tools
+        run: |
+          set -euo pipefail
+          export MKVSTUDIO_TOOLS_DIRECTORY="$PWD/build/MKVStudio.app/Contents/Helpers/ConsoleTools"
+          export MKVSTUDIO_ISOLATE_TOOLS=1
+          python3 Scripts/check-engine.py | tee build/preview-integration.txt
+      - name: Compare actual ProcessRunner code with v0.6.3
+        run: |
+          set -euo pipefail
+          python3 Scripts/check-process-output-performance.py --report build/process-output-performance.json | tee build/process-output-performance.txt
+      - name: Package and verify ZIP and DMG
+        run: |
+          set -euo pipefail
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/MKVStudio.app/Contents/Info.plist)" = 0.6.4
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/MKVStudio.app/Contents/Info.plist)" = 13
+          codesign --verify --deep --strict build/MKVStudio.app
+          /usr/bin/unzip -tq build/MKVStudio-0.6.4-macOS-arm64.zip
+          bash Scripts/build-dmg.sh
+          cd build
+          shasum -a 256 -c SHA256SUMS.txt
+      - name: Upload tested packages and evidence only
+        uses: actions/upload-artifact@v4
+        with:
+          name: MKVStudio-0.6.4-preview-${{ github.sha }}
+          path: |
+            build/MKVStudio-0.6.4-macOS-arm64.zip
+            build/MKVStudio-0.6.4-macOS-arm64.dmg
+            build/SHA256SUMS.txt
+            build/preview-integration.txt
+            build/process-output-performance.json
+            build/process-output-performance.txt
+          retention-days: 7
+          if-no-files-found: error
