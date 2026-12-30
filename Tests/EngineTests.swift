@@ -472,6 +472,21 @@ struct EngineTests {
         #expect(throws: (any Error).self) { _ = try ToolLocator.validate(paths: paths) }
     }
 
+    @Test("Diagnostic line framing preserves CR LF and UTF-8 across pipe reads")
+    func lineFraming() async throws {
+        var framer = ProcessLineFramer()
+        let buffer = ProcessOutputBuffer()
+        framer.append(Data("one\r\n\n".utf8), to: buffer)
+        let split = Data("строка\r#GUI#progress 25%\r\nlast".utf8)
+        framer.append(Data(split.prefix(1)), to: buffer)
+        framer.append(Data(split.dropFirst(1)), to: buffer)
+        framer.finish(to: buffer)
+        #expect(buffer.drain() == ["one", "строка", "last", "#GUI#progress 25%"])
+        let plain = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/printf"), arguments: ["%s", "metadata"])
+        #expect(plain.output == "metadata")
+        #expect(plain.exitCode == 0)
+    }
+
     private func run(_ job: QueueJob) async throws {
         defer { try? FileManager.default.removeItem(at: job.stagingDirectory) }
         try MKVCommandBuilder.prepare(job)

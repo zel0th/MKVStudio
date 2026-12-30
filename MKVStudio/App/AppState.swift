@@ -299,12 +299,14 @@ final class AppState {
         guard !lines.isEmpty else { return }
         guard jobs.first(where: { $0.id == id })?.state == .running else { return }
         updateJob(id) { job in
+          var addition = ""
           for line in lines {
             if line.hasPrefix("#GUI#progress "), let value = Double(line.dropFirst(14).replacingOccurrences(of: "%", with: "")) { job.progress = min(1, max(0, value / 100)) }
-            if !line.hasPrefix("#GUI#progress") {
-                job.log += line + "\n"
-                if job.log.count > 100_000 { job.log = String(job.log.suffix(100_000)) }
-            }
+            if !line.hasPrefix("#GUI#progress") { addition += line + "\n" }
+          }
+          if !addition.isEmpty {
+            job.log += addition
+            if job.log.count > 100_000 { job.log = String(job.log.suffix(100_000)) }
           }
         }
     }

@@ -48,7 +48,7 @@ enum ProcessRunner {
                         // One merged pipe, drained continuously off the main thread.
                         try? pipe.fileHandleForWriting.close()
                         var data = Data()
-                        var pending = Data()
+                        var framer = ProcessLineFramer()
                         var truncated = false
                         let limit = max(1024, outputLimit)
                         while true {
@@ -58,19 +58,9 @@ enum ProcessRunner {
                             if data.count > limit { truncated = true }
                             // Compact in batches, avoiding a copy of the entire capture for each pipe read.
                             if data.count > limit * 2 { data = Data(data.suffix(limit)) }
-                            pending.append(chunk)
-                            while let end = pending.firstIndex(where: { $0 == 10 || $0 == 13 }) {
-                                let line = String(decoding: pending[..<end], as: UTF8.self)
-                                pending.removeSubrange(...end)
-                                if !line.isEmpty { outputBuffer?.append(line) }
-                            }
-                            // Bound partial lines too, including malformed or newline-free output.
-                            if pending.count > 65536 {
-                                outputBuffer?.append(String(decoding: pending.prefix(65536), as: UTF8.self))
-                                pending = Data(pending.dropFirst(65536))
-                            }
+                            if let outputBuffer { framer.append(chunk, to: outputBuffer) }
                         }
-                        if !pending.isEmpty { outputBuffer?.append(String(decoding: pending, as: UTF8.self)) }
+                        if let outputBuffer { framer.finish(to: outputBuffer) }
                         process.waitUntilExit()
                         try? pipe.fileHandleForReading.close()
                         if token.isCancelled { throw CancellationError() }
@@ -102,5 +92,38 @@ final class ProcessOutputBuffer: @unchecked Sendable {
         let result = lines + [progress].compactMap { $0 }
         lines.removeAll(keepingCapacity: true); bytes = 0; progress = nil
         return result
+    }
+}
+
+/** Frames diagnostics only for jobs with a UI mailbox. Carry is compacted once per read. */
+struct ProcessLineFramer {
+    private var pending = Data()
+
+    mutating func append(_ chunk: Data, to buffer: ProcessOutputBuffer) {
+        let carry = pending.count
+        pending.append(chunk)
+        var lineStart = pending.startIndex
+        // Existing carry contains no delimiters; visit newly appended bytes once.
+        for index in pending.indices.dropFirst(carry) {
+            let byte = pending[index]
+            guard byte == 10 || byte == 13 else { continue }
+            if lineStart < index {
+                buffer.append(String(decoding: pending[lineStart..<index], as: UTF8.self))
+            }
+            lineStart = pending.index(after: index)
+        }
+        if lineStart != pending.startIndex {
+            pending.removeSubrange(pending.startIndex..<lineStart)
+        }
+        // Preserve the old clipping boundary for malformed newline-free output.
+        if pending.count > 65_536 {
+            buffer.append(String(decoding: pending.prefix(65_536), as: UTF8.self))
+            pending = Data(pending.dropFirst(65_536))
+        }
+    }
+
+    mutating func finish(to buffer: ProcessOutputBuffer) {
+        if !pending.isEmpty { buffer.append(String(decoding: pending, as: UTF8.self)) }
+        pending.removeAll()
     }
 }
