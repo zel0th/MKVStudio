@@ -4,9 +4,9 @@ MKVStudio runs mkvmerge, mkvinfo, mkvextract and mkvpropedit as separate
 processes. It does not link its own executable against these programs or Qt.
 MKVStudio's original source code remains under the MIT license.
 
-Console tools: version 102.0, GPL-2.0-or-later, copyright Moritz Bunkus and
+Console tools: version 104.0, GPL-2.0-or-later, copyright Moritz Bunkus and
 contributors. The official macOS binaries are provided by Graham Thompson.
-Qt Core: version 6.11.1, copyright The Qt Company Ltd. and contributors;
+Qt Core: version 6.11.2, copyright The Qt Company Ltd. and contributors;
 LGPL-3.0 / GPL licensing options and third-party notices are retained in the
 included Qt source archive. See Licenses for extracted license texts.
 

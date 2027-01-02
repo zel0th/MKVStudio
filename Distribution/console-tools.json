@@ -1,22 +1,23 @@
 {
-  "version": "102.0",
+  "version": "104.0",
   "architecture": "arm64",
   "image": {
-    "filename": "console-tools-102.0-arm64.dmg",
-    "url": "https://mkvtoolnix.download/macos/releases/102.0/MKVToolNix-102.0-2-arm64.dmg",
-    "sha256": "10ebd3b424fd5f4987d50563fc43b5956bf3d4f3bbfa24fa870db956c96578b8"
+    "filename": "console-tools-104.0-arm64.dmg",
+    "url": "https://mkvtoolnix.download/macos/releases/104.0/MKVToolNix-104.0-1-arm64.dmg",
+    "sha256": "ce35092310e8f51a0cc0a1b5ba52fe2ca8fea8af4a8c0e4cf9f07bb70ecd3bd5"
   },
   "sources": [
     {
-      "filename": "mkvtoolnix-102.0.tar.xz",
-      "url": "https://mkvtoolnix.download/sources/mkvtoolnix-102.0.tar.xz",
-      "sha256": "9f0a810f17c7df8adb9064a3a41d5784399be412d19704cf080745ad7d45da30"
+      "filename": "mkvtoolnix-104.0.tar.xz",
+      "url": "https://mkvtoolnix.download/sources/mkvtoolnix-104.0.tar.xz",
+      "sha256": "8f07b39d6cea1aad029f253e0e6e6a54c0e0f3ba91bfc3b2157915630d48a62b"
     },
     {
-      "filename": "qtbase-everywhere-src-6.11.1.tar.xz",
-      "url": "https://ftp.fau.de/qtproject/archive/qt/6.11/6.11.1/submodules/qtbase-everywhere-src-6.11.1.tar.xz",
-      "upstream": "https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qtbase-everywhere-src-6.11.1.tar.xz",
-      "sha256": "d9594a31228aa23ad6b531719a29b45f0f3989fe6c136d45767ea179f233c1ac"
+      "filename": "qtbase-everywhere-src-6.11.2.tar.xz",
+      "url": "https://ftp.fau.de/qtproject/archive/qt/6.11/6.11.2/submodules/qtbase-everywhere-src-6.11.2.tar.xz",
+      "upstream": "https://download.qt.io/official_releases/qt/6.11/6.11.2/submodules/qtbase-everywhere-src-6.11.2.tar.xz",
+      "sha256": "5b2e00eccaf5a4d8c14134ffa0ea8dfd0a35ae1ffc7f8d87fa4305a1ed23cf22"
     }
-  ]
+  ],
+  "qtCoreVersion": "6.11.2"
 }
