@@ -54,7 +54,7 @@ extension AppState {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let url = directory.appendingPathComponent("cover.\(poster.fileExtension)")
                 try poster.data.write(to: url, options: .atomic)
-                attachment = AddedAttachment(url: url, name: url.lastPathComponent, mimeType: poster.mime)
+                attachment = AddedAttachment(url: url, name: url.lastPathComponent, mimeType: poster.mime, sourceFileID: sourceID)
             } catch { try? FileManager.default.removeItem(at: directory); throw error }
         }
         // Commit all changes together after successful downloads; source media is never edited here.

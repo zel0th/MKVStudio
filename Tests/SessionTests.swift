@@ -63,6 +63,89 @@ struct SessionTests {
         #expect(try Data(contentsOf: original) == before)
     }
 
+    @Test("Queue cleanup, new source and reopened attachment editor cannot retain the previous poster or stale row bindings")
+    func successiveAttachments() async throws {
+        _ = NSApplication.shared
+        let tools = try EngineTests().tools(), fixture = try Fixture()
+        defer { fixture.remove() }
+        let first = try await fixture.original(tools: tools)
+        let second = fixture.directory.appendingPathComponent("Second film.mkv")
+        let marker = fixture.directory.appendingPathComponent("second.txt")
+        try Data("Second film attachment".utf8).write(to: marker)
+        let made = try await ProcessRunner.run(executable: tools.mkvmerge, arguments: ["-o", second.path, "--title", "Second film", fixture.wave.path, "--attachment-mime-type", "text/plain", "--attach-file", marker.path])
+        #expect(made.exitCode == 0, made.output)
+        let firstBytes = try Data(contentsOf: first), secondBytes = try Data(contentsOf: second)
+        let state = AppState(persistenceEnabled: false); state.tools = tools
+        await state.importURLs([first])
+        let source = try #require(state.files.first, "First imported source")
+        let embedded = try #require(source.attachments.first, "First embedded attachment")
+        let poster = AddedAttachment(url: fixture.cover, name: "first poster.png", mimeType: "image/png", sourceFileID: source.id)
+        state.project.attachments = [poster]
+        state.selectedSection = .attachments
+        // The real attachment editor is hosted before clearing and again after reimport.
+        // Its callbacks are deliberately retained to model a field editor completing late.
+        let editor = AttachmentsView(state: state)
+        let host = NSHostingController(rootView: editor)
+        host.view.frame = CGRect(x: 0, y: 0, width: 900, height: 640)
+        host.view.layoutSubtreeIfNeeded()
+        _ = host.sizeThatFits(in: CGSize(width: 900, height: 640))
+        let oldName = editor.addedNameBinding(poster)
+        let oldTags = editor.fileBinding(source, \.includeTags)
+        let oldIncluded = editor.attachmentBinding(source, embedded)
+        oldName.wrappedValue = "renamed poster.png"
+        oldTags.wrappedValue = false
+        oldIncluded.wrappedValue = false
+        #expect(state.project.attachments.first?.name == "renamed poster.png")
+        #expect(state.files.first?.includeTags == false && state.files.first?.attachments.first?.included == false)
+        // Use the same submission path as the main window, then clear the finished queue.
+        state.enqueue(start: false)
+        let jobID = try #require(state.selectedJobID, "Enqueued job")
+        await state.execute(jobID)
+        #expect(state.selectedJob?.state == .finished || state.selectedJob?.state == .warning, state.selectedJob?.log ?? "missing log")
+        #expect(state.project == StudioProject())
+        state.clearFinishedJobs()
+        #expect(state.jobs.isEmpty && state.selectedJobID == nil)
+        await state.importURLs([second])
+        state.selectedSection = .attachments
+        let next = try #require(state.files.first, "Second imported source")
+        let nextAttachment = try #require(next.attachments.first, "Second embedded attachment")
+        #expect(next.id != source.id && next.title == "Second film" && nextAttachment.name == marker.lastPathComponent)
+        #expect(state.project.attachments.isEmpty && state.previewURL == nil)
+        host.rootView = AttachmentsView(state: state)
+        host.view.layoutSubtreeIfNeeded()
+        _ = host.sizeThatFits(in: CGSize(width: 900, height: 640))
+        // Stale get/set is safe after the same row index is reused by different data.
+        #expect(oldName.wrappedValue == poster.name && oldTags.wrappedValue == source.includeTags && oldIncluded.wrappedValue == embedded.included)
+        oldName.wrappedValue = "STALE"; oldTags.wrappedValue = false; oldIncluded.wrappedValue = false
+        #expect(state.project.attachments.isEmpty && state.files.first?.includeTags == true && state.files.first?.attachments.first?.included == true)
+        state.previewAddedAttachment(poster)
+        await state.previewAttachment(file: source, attachment: embedded)
+        await state.previewTags(file: source)
+        #expect(state.previewURL == nil)
+        await state.previewAttachment(file: next, attachment: nextAttachment)
+        let preview = try #require(state.previewURL, "Current attachment preview")
+        #expect(try Data(contentsOf: preview) == Data(contentsOf: marker))
+        // Clearing sources removes source-owned posters, but retains deliberate independent assets.
+        let owned = AddedAttachment(url: fixture.cover, name: "second poster.png", mimeType: "image/png", sourceFileID: next.id)
+        let manual = AddedAttachment(url: marker, name: "manual.txt", mimeType: "text/plain")
+        state.project.attachments = [owned, manual]
+        state.clearSources()
+        #expect(state.project.attachments == [manual] && state.previewURL == nil)
+        #expect(!FileManager.default.fileExists(atPath: preview.path))
+        #expect(FileManager.default.fileExists(atPath: owned.url.path))
+        await state.importURLs([second])
+        let currentID = try #require(state.files.first?.id, "Reimported source")
+        let freshOwned = AddedAttachment(url: fixture.cover, name: "poster", mimeType: "image/png", sourceFileID: currentID)
+        state.project.attachments.append(freshOwned)
+        let delayedManual = AttachmentsView(state: state).addedNameBinding(manual)
+        state.removeAddedAttachment(manual.id)
+        delayedManual.wrappedValue = "must not rename the remaining poster"
+        #expect(state.project.attachments == [freshOwned])
+        state.removeFile(currentID)
+        #expect(state.project.attachments.isEmpty)
+        #expect(try Data(contentsOf: first) == firstBytes && Data(contentsOf: second) == secondBytes)
+    }
+
     /// A controlled child process makes changes during processing deterministic, without large media or timing guesses.
     private func controlledJob(in directory: URL, exitCode: Int = 0) throws -> (QueueJob, URL, URL) {
         let id = UUID().uuidString, stage = directory.appendingPathComponent("stage-\(id)")

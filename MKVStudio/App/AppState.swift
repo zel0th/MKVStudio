@@ -172,9 +172,30 @@ final class AppState {
             }
         }
     }
+    func updateFile(_ id: UUID, _ edit: (inout MediaFileItem) -> Void) {
+        guard let index = project.files.firstIndex(where: { $0.id == id }) else { return }
+        edit(&project.files[index])
+    }
+    func updateAttachment(fileID: UUID, attachmentID: UUID, _ edit: (inout MediaAttachment) -> Void) {
+        updateFile(fileID) { file in
+            guard let index = file.attachments.firstIndex(where: { $0.id == attachmentID }) else { return }
+            edit(&file.attachments[index])
+        }
+    }
+    func updateAddedAttachment(_ id: UUID, _ edit: (inout AddedAttachment) -> Void) {
+        guard let index = project.attachments.firstIndex(where: { $0.id == id }) else { return }
+        edit(&project.attachments[index])
+    }
+    func removeAddedAttachment(_ id: UUID) {
+        guard project.attachments.contains(where: { $0.id == id }) else { return }
+        dismissPreview()
+        project.attachments.removeAll { $0.id == id }
+    }
     func removeFile(_ id: UUID) {
         guard files.contains(where: { $0.id == id }) else { return }
         project.files.removeAll { $0.id == id }
+        project.attachments.removeAll { $0.sourceFileID == id }
+        dismissPreview()
         if files.isEmpty {
             // Keep deliberately edited chapters/attachments, but discard the previous source's identity.
             clearMetadata()
@@ -199,7 +220,8 @@ final class AppState {
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
             let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            project.attachments.append(AddedAttachment(url: url, name: url.lastPathComponent, mimeType: type))
+            let sourceID = type.hasPrefix("image/") ? files.first?.id : nil
+            project.attachments.append(AddedAttachment(url: url, name: url.lastPathComponent, mimeType: type, sourceFileID: sourceID))
         }
     }
     func chooseChapters() {
@@ -253,7 +275,7 @@ final class AppState {
         let job = savedJob.relocatingBundledTools()
         let currentToken = ProcessToken(); token = currentToken
         updateJob(id) { $0.state = .running; $0.progress = 0; $0.log = "" }; saveHistory()
-        defer { token = nil; saveHistory() }
+        defer { token = nil; queuedWorkspaces[id] = nil; saveHistory() }
         var preparedStage = false
         do {
             guard !FileManager.default.fileExists(atPath: job.output.path) else { throw StudioError.message("Файл результата уже существует. Исходные данные не изменены.") }
@@ -349,6 +371,7 @@ final class AppState {
         jobs.removeAll { $0.state != .running && $0.state != .waiting }
         let remaining = Set(jobs.map(\.id))
         queuedWorkspaces = queuedWorkspaces.filter { remaining.contains($0.key) }
+        if let selectedJobID, !remaining.contains(selectedJobID) { self.selectedJobID = jobs.last?.id }
         saveHistory()
     }
     func extractSelectedTrack() {

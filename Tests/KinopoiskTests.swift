@@ -215,11 +215,14 @@ struct KinopoiskTests {
         try await state.applyKinopoisk(details, selection: .init(fields: ["DATE_RELEASED"], poster: true, containerTitle: true, onlyEmpty: false), client: client, sourceID: file.id, generation: state.metadataGeneration, posterRoot: fixture.directory.appendingPathComponent("posters"))
         #expect(state.project.title == "Проверочный фильм" && state.project.attachments.count == 1)
         let attachment = state.project.attachments[0]
+        #expect(attachment.sourceFileID == file.id)
         #expect(try Data(contentsOf: attachment.url) == image)
         #expect(try JSONDecoder().decode(StudioProject.self, from: JSONEncoder().encode(state.project)) == state.project)
         state.project.outputPath = fixture.directory.appendingPathComponent("online.mkv").path
         let job = try MKVCommandBuilder.makeJob(project: state.project, tools: tools)
-        try state.addJob(job); state.clearSources(); await state.execute(job.id)
+        try state.addJob(job); state.clearSources()
+        #expect(state.project.attachments.isEmpty && FileManager.default.fileExists(atPath: attachment.url.path))
+        await state.execute(job.id)
         #expect(state.jobs[0].state == .finished, state.jobs[0].log)
         let result = try await ToolLocator.identify(job.output, tools: tools)
         #expect(result.attachments.count == file.attachments.count + 1 && result.title == "Проверочный фильм")

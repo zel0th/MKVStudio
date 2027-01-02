@@ -56,6 +56,7 @@ func expectCancellation<T>(_ action: () async throws -> T) async throws {
         try session.toolDirectories(); print("PASS tool picker initial directories")
         try session.settingsPlacement(); print("PASS settings placement across display geometries")
         try await session.completedWorkspace(); print("PASS successful remux, append, split, headers and extraction clear every editor")
+        try await session.successiveAttachments(); print("PASS successive source/queue and native attachment editor lifecycle, stale row rejection")
         try await session.completionOutcomes(); print("PASS warning reset; failed, cancelled and unpublished jobs preserve work")
         try await session.newerWorkSurvives(); print("PASS queued snapshots and newer edits survive older job completion")
         try await session.lateReaders(); print("PASS late chapter and information reads cannot restore cleared fields")
@@ -84,7 +85,7 @@ func expectCancellation<T>(_ action: () async throws -> T) async throws {
         try await season.embeddedForcedSubtitlePolicy(); print("PASS existing forced subtitles without replacement; exclusive new signs with replacement")
         try await season.metadataAndProfiles(); print("PASS season API titles, strict profiles, SHA-256 and cancellation; real season test also checks audit and tamper detection")
         try await season.readOnlyUpdates(); print("PASS explicit read-only GitHub release check and numeric versions")
-        print("48 integration checks passed")
+        print("49 integration checks passed")
     }
 }
 '''
@@ -94,6 +95,7 @@ with tempfile.TemporaryDirectory(prefix='mkvstudio-checks-') as folder:
     binary = folder / 'checks'
     files = sorted((root / 'MKVStudio/Core/Models').glob('*.swift')) + sorted((root / 'MKVStudio/Core/Services').glob('*.swift'))
     files += [root / 'MKVStudio/App' / name for name in ['AppState.swift', 'MetadataState.swift', 'KinopoiskState.swift', 'AdvancedState.swift', 'WindowStyling.swift', 'ImportActivityIndicator.swift']]
+    files += [root / 'MKVStudio/Features/Workspace/WorkspaceListView.swift']
     subprocess.run(['swiftc', '-swift-version', '6', '-parse-as-library', '-module-cache-path', str(Path(tempfile.gettempdir()) / 'MKVStudio-check-modules'), *map(str, files), str(check), '-o', str(binary)], check=True)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args): pass

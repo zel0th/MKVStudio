@@ -4,6 +4,7 @@ extension AppState {
     func clearSources() {
         guard !isImporting else { return }
         project.files.removeAll()
+        project.attachments.removeAll { $0.sourceFileID != nil }
         project.title = ""; project.outputPath = ""
         selectedFileID = nil; selectedTrackID = nil
         infoText = "Выберите исходный Matroska-файл, чтобы изучить его структуру."
@@ -59,13 +60,15 @@ extension AppState {
         return (directory, token)
     }
     func previewAddedAttachment(_ item: AddedAttachment) {
+        guard project.attachments.contains(where: { $0.id == item.id && $0.url == item.url }) else { return }
         do {
             try AttachmentPreview.checkSize(Int64(try item.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0))
             dismissPreview(); previewURL = item.url
         } catch { report(error) }
     }
     func previewAttachment(file: MediaFileItem, attachment: MediaAttachment) async {
-        guard let tools, !isPreparingPreview else { return }
+        guard let tools, !isPreparingPreview,
+              files.contains(where: { $0.id == file.id && $0.url == file.url && $0.attachments.contains(where: { $0.id == attachment.id && $0.sourceID == attachment.sourceID }) }) else { return }
         do {
             try AttachmentPreview.checkSize(attachment.size)
             let (directory, token) = try beginPreview()
@@ -80,7 +83,7 @@ extension AppState {
         } catch { report(error) }
     }
     func previewTags(file: MediaFileItem) async {
-        guard let tools, !isPreparingPreview else { return }
+        guard let tools, !isPreparingPreview, files.contains(where: { $0.id == file.id && $0.url == file.url }) else { return }
         do {
             let (directory, token) = try beginPreview()
             do {

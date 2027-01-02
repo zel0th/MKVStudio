@@ -30,7 +30,9 @@ struct RootSplitView: View {
         }
         .quickLookPreview($state.previewURL)
         .sheet(isPresented: $state.seasonPreparationPresented) { SeasonPreparationView(state: state) }
-        .onChange(of: state.previewURL) { if state.previewURL == nil { state.dismissPreview() } }
+        .onChange(of: state.previewURL) { _, url in
+            if url == nil && !state.isPreparingPreview { state.dismissPreview() }
+        }
         .background(StudioWindowAnchor(role: .main))
         .preferredColorScheme(state.appearance == "light" ? .light : state.appearance == "dark" ? .dark : nil)
         .onChange(of: state.selectedTrackID) {

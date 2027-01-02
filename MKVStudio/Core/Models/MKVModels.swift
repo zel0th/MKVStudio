@@ -66,6 +66,9 @@ struct AddedAttachment: Identifiable, Codable, Hashable, Sendable {
     var url: URL
     var name: String
     var mimeType: String
+    // Posters attached for a particular source must not follow the next film.
+    // Optional for compatibility with existing saved projects.
+    var sourceFileID: UUID? = nil
 }
 
 struct MediaFileItem: Identifiable, Codable, Hashable, Sendable {

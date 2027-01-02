@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+// The CLT integration harness also compiles this native editor. Use the
+// property wrapper directly on SDKs where the newer State macro is unavailable.
+private typealias WorkspaceViewState<Value> = SwiftUI.State<Value>
+
 struct AttachmentsView: View {
     @Bindable var state: AppState
     var body: some View {
@@ -18,31 +22,31 @@ struct AttachmentsView: View {
             }
             Section("Добавленные вложения") {
                 if state.project.attachments.isEmpty { Text("Добавьте обложку или шрифты для субтитров.").foregroundStyle(.secondary) }
-                ForEach($state.project.attachments) { $item in
+                ForEach(state.project.attachments) { item in
                     HStack {
                         Image(systemName: item.mimeType.hasPrefix("image/") ? "photo" : "doc")
                         VStack(alignment: .leading) {
-                            TextField("Имя вложения", text: $item.name)
+                            TextField("Имя вложения", text: addedNameBinding(item))
                             Text(item.url.lastPathComponent).font(.body).foregroundStyle(.secondary)
                         }
                         Button("Просмотр", systemImage: "eye") { state.previewAddedAttachment(item) }
                             .disabled(state.isPreparingPreview)
-                        Button { state.project.attachments.removeAll { $0.id == item.id } } label: { Image(systemName: "minus.circle") }.help("Убрать вложение")
+                        Button { state.removeAddedAttachment(item.id) } label: { Image(systemName: "minus.circle") }.help("Убрать вложение")
                     }
                 }
             }
-            ForEach($state.project.files) { $file in
+            ForEach(state.files) { file in
                 Section(file.fileName) {
-                    Toggle("Сохранить главы (\(file.chapterCount))", isOn: $file.includeChapters).disabled(state.project.chaptersURL != nil || state.project.useChapterEditor == true)
+                    Toggle("Сохранить главы (\(file.chapterCount))", isOn: fileBinding(file, \.includeChapters)).disabled(state.project.chaptersURL != nil || state.project.useChapterEditor == true)
                     HStack {
-                        Toggle("Сохранить теги", isOn: $file.includeTags)
+                        Toggle("Сохранить теги", isOn: fileBinding(file, \.includeTags))
                         Button("Просмотр тегов", systemImage: "doc.text.magnifyingglass") {
                             Task { await state.previewTags(file: file) }
                         }.disabled(!file.isMatroska || state.isPreparingPreview || state.tools == nil)
                     }
-                    ForEach($file.attachments) { $attachment in
+                    ForEach(file.attachments) { attachment in
                         HStack {
-                            Toggle(isOn: $attachment.included) {
+                            Toggle(isOn: attachmentBinding(file, attachment)) {
                                 VStack(alignment: .leading) {
                                     Text(attachment.name)
                                     Text("\(attachment.mimeType) · \(ByteCountFormatter.string(fromByteCount: attachment.size, countStyle: .file))").foregroundStyle(.secondary)
@@ -67,6 +71,20 @@ struct AttachmentsView: View {
                 }
             }
         }.formStyle(.grouped)
+    }
+    // An AppKit field editor or delayed SwiftUI event can outlive a removed row.
+    // Resolve every access by stable identity, never an old collection index.
+    func addedNameBinding(_ item: AddedAttachment) -> Binding<String> {
+        Binding(get: { state.project.attachments.first { $0.id == item.id }?.name ?? item.name },
+                set: { value in state.updateAddedAttachment(item.id) { $0.name = value } })
+    }
+    func fileBinding<Value>(_ file: MediaFileItem, _ key: WritableKeyPath<MediaFileItem, Value>) -> Binding<Value> {
+        Binding(get: { state.files.first { $0.id == file.id }?[keyPath: key] ?? file[keyPath: key] },
+                set: { value in state.updateFile(file.id) { $0[keyPath: key] = value } })
+    }
+    func attachmentBinding(_ file: MediaFileItem, _ attachment: MediaAttachment) -> Binding<Bool> {
+        Binding(get: { state.files.first { $0.id == file.id }?.attachments.first { $0.id == attachment.id }?.included ?? attachment.included },
+                set: { value in state.updateAttachment(fileID: file.id, attachmentID: attachment.id) { $0.included = value } })
     }
 }
 
@@ -107,8 +125,8 @@ struct InformationView: View {
 
 struct QueueView: View {
     @Bindable var state: AppState
-    @State private var auditPresented = false
-    @State private var auditBatch: UUID?
+    @WorkspaceViewState private var auditPresented = false
+    @WorkspaceViewState private var auditBatch: UUID?
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -152,7 +170,7 @@ struct QueueView: View {
             if state.isLogVisible {
                 Divider()
                 ScrollView {
-                    Text(state.selectedJob?.log.isEmpty == false ? state.selectedJob!.log : "Здесь появится отчёт выбранного задания.")
+                    Text(state.selectedJob.flatMap { $0.log.isEmpty ? nil : $0.log } ?? "Здесь появится отчёт выбранного задания.")
                         .font(.system(.body, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
                 }.frame(height: 180).background(Color(nsColor: .controlBackgroundColor))
             }
@@ -190,9 +208,9 @@ private struct SeasonAuditView: View {
     let jobs: [QueueJob]
     let tools: ValidatedTools
     @Environment(\.dismiss) private var dismiss
-    @State private var report: SeasonAuditReport?
-    @State private var error: String?
-    @State private var working = true
+    @WorkspaceViewState private var report: SeasonAuditReport?
+    @WorkspaceViewState private var error: String?
+    @WorkspaceViewState private var working = true
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Проверка сезона перед переносом на NAS").font(.title2.weight(.semibold))

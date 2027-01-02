@@ -1,9 +1,9 @@
-name: MKVStudio 0.6.5 native import status preview
+name: MKVStudio 0.6.6 native attachment lifecycle preview
 
 # Explicit promotion from the non-triggering staging branch runs the native gate.
 on:
   push:
-    branches: [codex/ux-0.6.5-20270102]
+    branches: [codex/ux-0.6.6-20270102]
 
 permissions:
   contents: read
@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.repository == 'zel0th/MKVStudio' && github.ref == 'refs/heads/codex/ux-0.6.5-20270102'
+    if: github.repository == 'zel0th/MKVStudio' && github.ref == 'refs/heads/codex/ux-0.6.6-20270102'
     runs-on: xcode-27
     timeout-minutes: 55
     steps:
@@ -48,20 +48,20 @@ jobs:
       - name: Package and verify ZIP and DMG
         run: |
           set -euo pipefail
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/MKVStudio.app/Contents/Info.plist)" = 0.6.5
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/MKVStudio.app/Contents/Info.plist)" = 14
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/MKVStudio.app/Contents/Info.plist)" = 0.6.6
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/MKVStudio.app/Contents/Info.plist)" = 15
           codesign --verify --deep --strict build/MKVStudio.app
-          /usr/bin/unzip -tq build/MKVStudio-0.6.5-macOS-arm64.zip
+          /usr/bin/unzip -tq build/MKVStudio-0.6.6-macOS-arm64.zip
           bash Scripts/build-dmg.sh
           cd build
           shasum -a 256 -c SHA256SUMS.txt
       - name: Upload tested packages and evidence only
         uses: actions/upload-artifact@v4
         with:
-          name: MKVStudio-0.6.5-preview-${{ github.sha }}
+          name: MKVStudio-0.6.6-preview-${{ github.sha }}
           path: |
-            build/MKVStudio-0.6.5-macOS-arm64.zip
-            build/MKVStudio-0.6.5-macOS-arm64.dmg
+            build/MKVStudio-0.6.6-macOS-arm64.zip
+            build/MKVStudio-0.6.6-macOS-arm64.dmg
             build/SHA256SUMS.txt
             build/preview-integration.txt
             build/process-output-performance.json
