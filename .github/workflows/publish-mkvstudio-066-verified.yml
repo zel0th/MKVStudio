@@ -1,0 +1,126 @@
+name: Publish already verified MKVStudio 0.6.6
+on:
+  push:
+    branches: [codex/publish-0.6.6]
+    paths: ['.github/workflows/publish-mkvstudio-066-verified.yml']
+permissions:
+  contents: read
+concurrency:
+  group: mkvstudio-publish-066
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'zel0th/MKVStudio' && github.ref == 'refs/heads/codex/publish-0.6.6'
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: zel0th/MKVStudio
+    steps:
+      - name: Verify native run and artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=bad417a0772756d8ddbce318fdd60bdc9891a227
+          gh api repos/zel0th/MKVStudio/actions/runs/53281987417 > run.json
+          jq -e --arg sha "$sha" '.head_sha == $sha and .head_branch == "codex/ux-0.6.6-20270102" and .event == "push" and .status == "completed" and .conclusion == "success"' run.json >/dev/null
+          attempt=$(jq -er '.run_attempt | select(type == "number" and . >= 1)' run.json)
+          gh api "repos/zel0th/MKVStudio/actions/runs/53281987417/attempts/$attempt/jobs" > jobs.json
+          jq -e 'any(.jobs[]; .id == 165006570621 and .name == "verify" and .conclusion == "success" and ([.steps[] | select(.conclusion == "success") | .name] as $n | $n|index("Build and verify standalone application") != null) and any(.steps[]; .name == "Complete native integration suite using embedded console tools" and .conclusion == "success") and any(.steps[]; .name == "Compare actual ProcessRunner code with v0.6.3" and .conclusion == "success") and any(.steps[]; .name == "Package and verify ZIP and DMG" and .conclusion == "success") and any(.steps[]; .name == "Require GitHub-hosted macOS 27 Apple Silicon" and .conclusion == "success") and any(.steps[]; .name == "Upload tested packages and evidence only" and .conclusion == "success"))' jobs.json >/dev/null
+          gh api repos/zel0th/MKVStudio/actions/artifacts/18460235226 > meta.json
+          jq -e --arg sha "$sha" '.id == 18460235226 and .name == ("MKVStudio-0.6.6-preview-" + $sha) and .workflow_run.id == 53281987417 and .workflow_run.repository_id == 1426795059 and .workflow_run.head_repository_id == 1426795059 and .workflow_run.head_branch == "codex/ux-0.6.6-20270102" and .workflow_run.head_sha == $sha and .expired == false and .size_in_bytes == 150580992 and .digest == "sha256:6eaea7b10e5cb18f40f093ce9fc75d99b06e1fd255996bebaae43884b605a936"' meta.json >/dev/null
+          gh api repos/zel0th/MKVStudio/actions/artifacts/18460235226/zip > preview.zip
+          echo '6eaea7b10e5cb18f40f093ce9fc75d99b06e1fd255996bebaae43884b605a936  preview.zip' | sha256sum -c
+          test "$(stat -c %s preview.zip)" = 150580992
+          unzip -tq preview.zip
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('preview.zip') as z:
+              assert sorted(z.namelist()) == sorted(['MKVStudio-0.6.6-macOS-arm64.zip','MKVStudio-0.6.6-macOS-arm64.dmg','SHA256SUMS.txt','preview-integration.txt','process-output-performance.json','process-output-performance.txt']), z.namelist()
+              z.extractall('verified')
+          PY
+          cd verified
+          python3 - <<'PY'
+          import re, pathlib
+          p=pathlib.Path('SHA256SUMS.txt')
+          rows=p.read_text().splitlines()
+          assert len(rows)==2, rows
+          names=[]
+          for row in rows:
+              m=re.fullmatch(r'([a-f0-9]{64}) [ *](MKVStudio-0\.6\.6-macOS-arm64\.(?:zip|dmg))',row)
+              assert m, row
+              names.append(m.group(2))
+          assert sorted(names)==['MKVStudio-0.6.6-macOS-arm64.dmg','MKVStudio-0.6.6-macOS-arm64.zip']
+          integration=pathlib.Path('preview-integration.txt').read_text().splitlines()
+          assert len([line for line in integration if line.startswith('PASS ')]) == 49, integration
+          assert integration.count('49 integration checks passed') == 1, integration
+          assert integration.count('PASS successive source/queue and native attachment editor lifecycle, stale row rejection') == 1, integration
+          assert 'PASS: exact ProcessRunner capture, exit status, and mailbox parity' in pathlib.Path('process-output-performance.txt').read_text()
+          PY
+          jq -e --arg sha "$sha" '.candidate == $sha' process-output-performance.json >/dev/null
+          sha256sum -c SHA256SUMS.txt
+          printf '%s  %s\n' '6d41b3092e52302185049043d493d5189f0ea9d47ee6db0bf7758c5b48963c3d' MKVStudio-0.6.6-macOS-arm64.zip 'cc9c34aee0b41c827891ffe3d7add47a958aac5fd7bdedc5c52d9b29c825a928' MKVStudio-0.6.6-macOS-arm64.dmg | sha256sum -c
+          unzip -tq MKVStudio-0.6.6-macOS-arm64.zip
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('MKVStudio-0.6.6-macOS-arm64.zip') as z:
+              root='MKVStudio.app/Contents/'
+              p=plistlib.loads(z.read(root+'Info.plist'))
+              assert p['CFBundleShortVersionString']=='0.6.6'
+              assert p['CFBundleVersion']=='15'
+              assert p['CFBundleIdentifier']=='com.zshfan.MKVStudio'
+              assert p['MKVStudioBundledTools'] is True
+              assert any(n.startswith(root+'Resources/ConsoleTools/Licenses/') and not n.endswith('/') for n in z.namelist())
+              assert any(n.startswith(root+'Resources/ConsoleTools/Sources/') and not n.endswith('/') for n in z.namelist())
+              assert root+'MacOS/MKVStudio' in z.namelist()
+              assert root+'_CodeSignature/CodeResources' in z.namelist()
+              assert z.read(root+'MacOS/MKVStudio')[:8].hex()=='cffaedfe0c000001'
+          PY
+          cd ..
+          test "$(gh api "repos/zel0th/MKVStudio/contents/LICENSE?ref=$sha" --jq .sha)" = 9603692ae6b489394c866d01387c7cd497cdac93
+          mkdir release
+          cp verified/MKVStudio-0.6.6-macOS-arm64.{zip,dmg} verified/SHA256SUMS.txt verified/process-output-performance.{txt,json} release/
+      - name: Publish only after remote asset verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.6.6
+          sha=bad417a0772756d8ddbce318fdd60bdc9891a227
+          # Refuse to replace an existing release (including a draft) or tag.
+          gh api repos/zel0th/MKVStudio/releases --paginate | jq -s -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
+          gh api "repos/zel0th/MKVStudio/git/matching-refs/tags/$tag" | jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' >/dev/null
+          cat > notes.md <<'NOTES'
+          ## Русский
+          - Обложки, добавленные для конкретного файла, исключаются из рабочей сборки при удалении этого файла. Уже созданные задания сохраняют свои вложения.
+          - Редактор вложений работает по устойчивым идентификаторам вместо старых позиций строк. После обработки файла, очистки очереди и добавления следующего файла запоздалые действия предыдущего редактора не меняют новую сборку.
+          - 49 нативных интеграционных проверок прошли, включая два разных синтетических MKV, повторное открытие редактора, проверку предпросмотра, сохранение новых правок и неизменность исходников. Сравнительные тесты ProcessRunner подтвердили точное совпадение вывода, кода завершения и обновлений журнала.
+
+          ## English
+          - Source-owned posters are removed from the workspace when their source is removed, while enqueued jobs retain their attachment snapshots.
+          - Attachment rows are resolved by stable identifiers to make late field-editor callbacks safe after completing and clearing a job and importing the next file.
+          - All 49 native integration checks passed, including a two-MKV attachment editor lifecycle regression, exact current preview bytes, newer-work preservation and unchanged source files. Exact ProcessRunner output, exit-status and mailbox parity was confirmed.
+
+          ## Verification
+          [Native macOS 27 Apple Silicon run](https://github.com/zel0th/MKVStudio/actions/runs/53281987417). ZIP and DMG verified, local ad hoc signature and ARM64, not notarized. MIT source license; bundled console-tool licenses and source archives retained in the app. No rebuild during publishing.
+          NOTES
+          gh release create "$tag" release/* --target "$sha" --title 'MKVStudio 0.6.6 — Attachment lifecycle fixes' --notes-file notes.md --draft --prerelease
+          rid=$(gh api repos/zel0th/MKVStudio/releases --paginate | jq -s -er '[.[][] | select(.tag_name == "v0.6.6" and .draft == true)] | if length == 1 then .[0].id else error("Expected one matching draft") end')
+          gh api "repos/zel0th/MKVStudio/releases/$rid" | jq -e --arg tag "$tag" --arg sha "$sha" '.tag_name == $tag and .target_commitish == $sha and .draft == true and .prerelease == true' >/dev/null
+          gh api repos/zel0th/MKVStudio/releases/"$rid"/assets > assets.json
+          jq -e 'length == 5 and all(.[]; .state == "uploaded")' assets.json >/dev/null
+          for f in release/*; do
+            name=$(basename "$f")
+            digest=$(sha256sum "$f" | cut -d' ' -f1)
+            size=$(stat -c %s "$f")
+            jq -e --arg n "$name" --arg digest "sha256:$digest" --argjson size "$size" 'any(.[]; .name == $n and .digest == $digest and .size == $size)' assets.json >/dev/null
+          done
+          gh release edit "$tag" --draft=false --prerelease
+          gh api "repos/zel0th/MKVStudio/git/ref/tags/$tag" > tag.json
+          actual=$(jq -er '.object.sha' tag.json)
+          if [ "$(jq -er '.object.type' tag.json)" = tag ]; then actual=$(gh api "repos/zel0th/MKVStudio/git/tags/$actual" --jq .object.sha); fi
+          test "$actual" = "$sha"
+          gh api "repos/zel0th/MKVStudio/releases/tags/$tag" | jq -e --arg tag "$tag" --arg sha "$sha" '.tag_name == $tag and .target_commitish == $sha and .draft == false and .prerelease == true and (.assets | length == 5)' >/dev/null
+          gh api repos/zel0th/MKVStudio/releases/tags/"$tag" --jq '{tag_name, target_commitish, draft, prerelease, assets: [.assets[] | {name, size, digest}]}'
