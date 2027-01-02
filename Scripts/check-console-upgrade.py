@@ -139,7 +139,7 @@ with tempfile.TemporaryDirectory(prefix='mkvstudio-104-fixtures-') as name:
     isolated = root / 'extraction'; isolated.mkdir()
     # Implicit output: 104.0 must discard embedded path components. The
     # potentially vulnerable path still points inside this synthetic temp tree.
-    run('mkvextract', '--ui-language', 'en_US', malicious, 'attachments', f'{aid}:', cwd=isolated)
+    run('mkvextract', '--ui-language', 'en_US', malicious, 'attachments', str(aid), cwd=isolated)
     assert not (root / 'escape0.png').exists(), 'Implicit attachment output escaped its destination'
     assert (isolated / 'escape0.png').read_bytes() == cover.read_bytes()
     explicit = root / 'explicit.png'
