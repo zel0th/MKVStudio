@@ -46,6 +46,7 @@
 	A10000000000000000000046 /* SeasonPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000046 /* SeasonPreparation.swift */; };
 	A10000000000000000000047 /* SeasonPreparationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000047 /* SeasonPreparationView.swift */; };
 	A10000000000000000000048 /* SeasonOutputAudit.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000048 /* SeasonOutputAudit.swift */; };
+	A10000000000000000000049 /* ImportActivityIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000049 /* ImportActivityIndicator.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -89,6 +90,7 @@
 	A20000000000000000000046 /* SeasonPreparation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MKVStudio/Core/Models/SeasonPreparation.swift"; sourceTree = SOURCE_ROOT; };
 	A20000000000000000000047 /* SeasonPreparationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MKVStudio/Features/Workspace/SeasonPreparationView.swift"; sourceTree = SOURCE_ROOT; };
 	A20000000000000000000048 /* SeasonOutputAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MKVStudio/Core/Services/SeasonOutputAudit.swift"; sourceTree = SOURCE_ROOT; };
+	A20000000000000000000049 /* ImportActivityIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportActivityIndicator.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -156,6 +158,7 @@
 			A20000000000000000000001 /* MKVStudioApp.swift */,
 			A20000000000000000000002 /* AppState.swift */,
 			A20000000000000000000003 /* RootSplitView.swift */,
+			A20000000000000000000049 /* ImportActivityIndicator.swift */,
 			A20000000000000000000012 /* WindowStyling.swift */,
 			A20000000000000000000013 /* ToolbarCommands.swift */,
 		);
@@ -353,6 +356,7 @@
 			A10000000000000000000001 /* MKVStudioApp.swift in Sources */,
 			A10000000000000000000002 /* AppState.swift in Sources */,
 			A10000000000000000000003 /* RootSplitView.swift in Sources */,
+			A10000000000000000000049 /* ImportActivityIndicator.swift in Sources */,
 			A10000000000000000000004 /* SidebarView.swift in Sources */,
 			A10000000000000000000005 /* SidebarTile.swift in Sources */,
 			A10000000000000000000006 /* WorkspaceListView.swift in Sources */,
@@ -430,7 +434,7 @@
 			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 			CODE_SIGN_ENTITLEMENTS = MKVStudio/MKVStudio.entitlements;
 			CODE_SIGN_STYLE = Automatic;
-			CURRENT_PROJECT_VERSION = 12;
+			CURRENT_PROJECT_VERSION = 14;
 			DEVELOPMENT_TEAM = "";
 			ENABLE_APP_SANDBOX = NO;
 			ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -442,7 +446,7 @@
 			INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026";
 			INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 			LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
-			MARKETING_VERSION = 0.6.3;
+			MARKETING_VERSION = 0.6.5;
 			PRODUCT_BUNDLE_IDENTIFIER = com.zshfan.MKVStudio;
 			PRODUCT_NAME = "$(TARGET_NAME)";
 			REGISTER_APP_GROUPS = NO;
@@ -458,7 +462,7 @@
 			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 			CODE_SIGN_ENTITLEMENTS = MKVStudio/MKVStudio.entitlements;
 			CODE_SIGN_STYLE = Automatic;
-			CURRENT_PROJECT_VERSION = 12;
+			CURRENT_PROJECT_VERSION = 14;
 			DEVELOPMENT_TEAM = "";
 			ENABLE_APP_SANDBOX = NO;
 			ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -470,7 +474,7 @@
 			INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026";
 			INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 			LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
-			MARKETING_VERSION = 0.6.3;
+			MARKETING_VERSION = 0.6.5;
 			PRODUCT_BUNDLE_IDENTIFIER = com.zshfan.MKVStudio;
 			PRODUCT_NAME = "$(TARGET_NAME)";
 			REGISTER_APP_GROUPS = NO;

@@ -1,9 +1,20 @@
 import AppKit
 import Testing
+import SwiftUI
 @testable import MKVStudio
 
 @MainActor
 struct SessionTests {
+    @Test("The actual import activity view fits a compact workspace with a long filename")
+    func importActivityFits() throws {
+        _ = NSApplication.shared
+        let view = ImportActivityIndicator(fileName: String(repeating: "Длинное имя файла ", count: 20) + ".mkv")
+        // Probe the same SwiftUI view that RootSplitView mounts, using synthetic data.
+        let host = NSHostingController(rootView: view)
+        let size = host.sizeThatFits(in: CGSize(width: 460, height: 80))
+        #expect(size.width <= 460.5 && size.height <= 80 && size.height > 15)
+    }
+
     private func source(_ name: String) -> MediaFileItem {
         MediaFileItem(url: URL(fileURLWithPath: "/tmp/\(name).mkv"), container: "Matroska",
                       durationSeconds: 60, size: 1024, title: name, tracks: [], attachments: [], chapterCount: 0)

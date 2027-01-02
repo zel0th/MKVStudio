@@ -8,6 +8,7 @@ struct RootSplitView: View {
             SidebarView(state: state).navigationSplitViewColumnWidth(min: 205, ideal: 300, max: 300)
         } detail: {
             VStack(spacing: 0) {
+                if state.isImporting { ImportActivityIndicator(fileName: state.importLabel) }
                 Group {
                     switch state.selectedSection ?? .workspace {
                     case .workspace: DetailEditorView(state: state)

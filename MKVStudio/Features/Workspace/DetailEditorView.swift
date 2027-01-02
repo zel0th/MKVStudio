@@ -10,7 +10,6 @@ struct DetailEditorView: View {
                     Text("Видео, звук и субтитры — в одном MKV.").foregroundStyle(.secondary)
                 }
                 Spacer()
-                if state.isImporting { ProgressView().controlSize(.small).help(state.importLabel) }
             }.padding(24)
             if state.files.isEmpty {
                 ContentUnavailableView {
